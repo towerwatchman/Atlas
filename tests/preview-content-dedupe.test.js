@@ -11,7 +11,7 @@ const os = require('os')
 const path = require('path')
 
 const dbIndex = require('../electron/db/index.js')
-const { getPreviews, getBrowsePreviewUrls, getRemotePreviewUrls } = require('../electron/db/media.js')
+const { getPreviews, getBrowsePreviewUrls, getRemotePreviewUrls, getSteamMovieThumbnails } = require('../electron/db/media.js')
 
 const freshDataDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-preview-dedupe-'))
 
@@ -315,5 +315,96 @@ describe('download mode f95 priority (legacy column)', () => {
     const urls = await getRemotePreviewUrls(1, {})
 
     expect(urls).toEqual([STEAM])
+  })
+})
+
+describe('Steam trailers survive source priority (#301)', () => {
+  const MOVIE = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/100/movie_1080.mp4'
+  const F95_A = 'https://attachments.f95zone.to/2023/07/2779350_legacy_a.png'
+
+  const trailerLibrary = async () => {
+    await insertGame(1)
+    await linkSteam(1, 100)
+    await run(`INSERT INTO steam_movies (steam_id, movie_url, thumbnail) VALUES (?, ?, ?)`, [100, MOVIE, ''])
+    await run(`INSERT OR IGNORE INTO f95_zone_data (f95_id, atlas_id, screens) VALUES (1, 1, ?)`, [F95_A])
+  }
+
+  it('keeps a Steam trailer when f95 legacy screens win source priority', async () => {
+    await openFreshDatabase()
+    await trailerLibrary()
+
+    const urls = await getRemotePreviewUrls(1, {})
+
+    expect(urls).toContain(MOVIE)
+    expect(urls).toContain(F95_A)
+  })
+
+  it('links trailers from every appid in steam_appids', async () => {
+    await openFreshDatabase()
+    await insertGame(1)
+    await run(`INSERT OR REPLACE INTO atlas_data (atlas_id, external_ids) VALUES (1, ?)`, [JSON.stringify({ steam_appids: ['101', '102'] })])
+    await run(`INSERT OR IGNORE INTO steam_data (steam_id) VALUES (101)`)
+    await run(`INSERT OR IGNORE INTO steam_data (steam_id) VALUES (102)`)
+    const movie = (appid) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/movie_1080.mp4`
+    await run(`INSERT INTO steam_movies (steam_id, movie_url, thumbnail) VALUES (?, ?, '')`, [101, movie(101)])
+    await run(`INSERT INTO steam_movies (steam_id, movie_url, thumbnail) VALUES (?, ?, '')`, [102, movie(102)])
+
+    const urls = await getRemotePreviewUrls(1, {})
+
+    expect(urls).toContain(movie(101))
+    expect(urls).toContain(movie(102))
+  })
+
+  it('does not duplicate a trailer when Steam is the priority source', async () => {
+    await openFreshDatabase()
+    await trailerLibrary()
+
+    const urls = await getRemotePreviewUrls(1, { sourceOrder: ['steam', 'f95', 'lewdcorner'] })
+
+    expect(urls.filter((u) => u === MOVIE)).toHaveLength(1)
+    expect(urls).toContain(F95_A)
+  })
+
+  it('keeps f95 screens when a trailer-only Steam source wins priority', async () => {
+    await openFreshDatabase()
+    await insertGame(1)
+    await run(`INSERT OR REPLACE INTO atlas_data (atlas_id, external_ids) VALUES (1, ?)`, [JSON.stringify({ steam_appids: ['100'] })])
+    await run(`INSERT OR IGNORE INTO steam_data (steam_id) VALUES (100)`)
+    await run(`INSERT INTO steam_movies (steam_id, movie_url, thumbnail) VALUES (?, ?, '')`, [100, MOVIE])
+    await run(`INSERT OR IGNORE INTO f95_zone_data (f95_id, atlas_id, screens) VALUES (1, 1, ?)`, [F95_A])
+
+    const urls = await getRemotePreviewUrls(1, { sourceOrder: ['steam', 'f95', 'lewdcorner'] })
+
+    expect(urls).toContain(MOVIE)
+    expect(urls).toContain(F95_A)
+  })
+
+  it('returns a poster for a trailer linked only by its version row', async () => {
+    await openFreshDatabase()
+    await insertGame(1)
+    await run(`INSERT OR IGNORE INTO steam_data (steam_id) VALUES (101)`)
+    await run(`INSERT INTO steam_movies (steam_id, movie_url, thumbnail) VALUES (?, ?, ?)`, [101, MOVIE, 'https://x/poster.jpg'])
+    await run(`INSERT INTO versions (record_id, version, game_path, date_added, source, source_app_id)
+               VALUES (1, ?, '', ?, 'steam', ?)`, ['Season 1', Date.now(), '101'])
+
+    const thumbs = await getSteamMovieThumbnails(1, null)
+
+    expect(thumbs).toEqual([{ url: MOVIE, thumbnail: 'https://x/poster.jpg' }])
+  })
+
+  it('links steam screens from every appid in steam_appids', async () => {
+    await openFreshDatabase()
+    await insertGame(1)
+    await run(`INSERT OR REPLACE INTO atlas_data (atlas_id, external_ids) VALUES (1, ?)`, [JSON.stringify({ steam_appids: ['101', '102'] })])
+    await run(`INSERT OR IGNORE INTO steam_data (steam_id) VALUES (101)`)
+    await run(`INSERT OR IGNORE INTO steam_data (steam_id) VALUES (102)`)
+    const shot = (appid) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/ss_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.1920x1080.jpg`
+    await run(`INSERT INTO steam_screens (steam_id, screen_url) VALUES (?, ?)`, [101, shot(101)])
+    await run(`INSERT INTO steam_screens (steam_id, screen_url) VALUES (?, ?)`, [102, shot(102)])
+
+    const urls = await getRemotePreviewUrls(1, { sourceOrder: ['steam', 'f95', 'lewdcorner'] })
+
+    expect(urls).toContain(shot(101))
+    expect(urls).toContain(shot(102))
   })
 })

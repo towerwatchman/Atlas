@@ -727,6 +727,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
            OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_movies.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_movies.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_movies.steam_id || '"%'
+           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_movies.steam_id || '"%'
            -- Seasons fetched on demand have atlas_id NULL and may be missing
            -- from external_ids, so link them through their version rows instead.
            OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
@@ -759,6 +760,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
            OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
            -- Same version-row linkage as above.
            OR steam_screens.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
         UNION
@@ -832,7 +834,12 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
               source: entry.source,
             }))
             .filter((entry) => entry.url);
-          resolve(selectPreviewUrlsBySource([...previewEntries, ...legacyEntries], options.sourceOrder));
+          // Videos bypass source priority so a trailer-only source cannot hide
+          // screenshots from lower-priority sources.
+          const trailerUrls = new Set(previewEntries.filter((entry) => isPreviewVideo(entry.url)).map((entry) => entry.url));
+          const screenshots = [...previewEntries, ...legacyEntries].filter((entry) => !isPreviewVideo(entry.url));
+          const chosen = selectPreviewUrlsBySource(screenshots, options.sourceOrder);
+          resolve([...trailerUrls, ...chosen]);
         },
       );
     });
@@ -1560,6 +1567,8 @@ const getSteamMovieThumbnails = (recordId, sourceAppId = null) => {
          OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_movies.steam_id || '"%'
          OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_movies.steam_id || '"%'
          OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_movies.steam_id || '"%'
+         OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_movies.steam_id || '"%'
+         OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
     `;
     getDb().all(query, [recordId], (err, rows) => {
       if (err) {

@@ -50,6 +50,17 @@ describe('orderPreviewsBySource uses the same matcher as the badge', () => {
   })
 })
 
+describe('orderPreviewsBySource keeps trailers first', () => {
+  it('keeps a Steam trailer ahead of higher-ranked sources', () => {
+    const trailer = 'https://shared.fastly.steamstatic.com/x/trailer.mpd'
+    const ordered = orderPreviewsBySource(
+      [trailer, 'https://f95zone.to/a.png', 'https://f95zone.to/b.png'],
+      ['f95', 'steam', 'lewdcorner'],
+    )
+    expect(ordered[0]).toBe(trailer)
+  })
+})
+
 describe('findNewRemoteUrls', () => {
   it('returns only fresh URLs with no stored twin', () => {
     const stored = ['https://example.com/a.jpg', 'https://example.com/b.jpg', 'https://example.com/c.jpg']

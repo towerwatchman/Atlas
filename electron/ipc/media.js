@@ -449,7 +449,11 @@ module.exports = function registerMediaHandlers(ctx) {
         await fetchAndStoreSteamData(null, steamId, ctx.appConfig?.Metadata?.steamAssetSourceOrder)
       }
       const rawPreviewUrls = await getRemotePreviewUrls(recordId, { sourceOrder })
-      const screenUrls = rawPreviewUrls.map((url) => ({ url, source: inferMediaSource(url) }))
+      // downloadImages treats these URLs as images when downloadVideos is false,
+      // so trailer bytes would be handed to sharp as a corrupt image.
+      const screenUrls = rawPreviewUrls
+        .filter((url) => !isVideoUrl(url))
+        .map((url) => ({ url, source: inferMediaSource(url) }))
       const downloadResult = await downloadImages(
         recordId, atlasId,
         (current, totalImages) => {

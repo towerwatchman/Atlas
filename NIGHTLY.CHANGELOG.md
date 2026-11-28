@@ -15,6 +15,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - **feat(shortcuts)**: Settings shortcuts switch tabs in an open Settings window.
 - **feat(settings)**: game list and filter sidebar visibility persist across views and restarts.
 - **changed(themes)**: accent strip follows the active theme's setting.
+- **fix(media)**: show all linked Steam trailers and merge season previews on installed titles.
 
 ## 0.9.15-nightly.525
 

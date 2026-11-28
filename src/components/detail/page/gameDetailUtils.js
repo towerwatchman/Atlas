@@ -76,6 +76,28 @@ export const formatPlaytime = (rawMinutes) => {
 export const isVideoUrl = (url) =>
   /\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(url || ''))
 
+const previewContentKey = (url) => {
+  const s = String(url || '')
+  const p = s.split(/[?#]/)[0]
+  const hexes = p.match(/[0-9a-f]{16,}/gi)
+  if (hexes && hexes.length > 0) return hexes.sort((a, b) => b.length - a.length)[0].toLowerCase()
+  return p.split('/').filter(Boolean).slice(-2).join('/').toLowerCase()
+}
+
+// Two Steam trailers can share a content hash token while being different
+// videos, so videos are keyed by their full URL instead of by content.
+export const dedupePreviewsForDisplay = (previews = []) => {
+  const seen = new Set()
+  return previews
+    .map((url, index) => ({ url, index }))
+    .filter(({ url }) => {
+      const key = isVideoUrl(url) ? url : previewContentKey(url)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
 // True specifically for DASH manifests, which need dash.js rather than a plain
 // <video> src.
 export const isDashUrl = (url) =>

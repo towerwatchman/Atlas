@@ -23,7 +23,7 @@ import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
   sortVersionsDesc, getInstalledVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
   isSteamGame, getMappedSteamAppId, isGogGame, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
-  seasonLogoOverride,
+  seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
@@ -328,29 +328,21 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           setPreviews(filterOutBanner(merged, game.banner_url))
           return
         }
-        const selectedSteamAppId = (selectedVersion && selectedVersion.source === 'steam')
-          ? (selectedVersion.source_app_id ?? selectedVersion.sourceAppId ?? null)
-          : null
-        // Fetch the selected season's media BEFORE reading: getPreviews only
-        // returns season rows already in the local DB, and only the imported
-        // appid's media is fetched at import time. The backend merges and
-        // dedupes, so there is no manual concat here — just the trailer
-        // thumbnails for the Videos section.
-        if (selectedSteamAppId) {
-          try {
-            const media = await window.electronAPI.ensureSteamBrowseMedia?.(selectedSteamAppId)
-            if ((media?.trailers || []).length > 0) {
-              setMovieThumbs((prev) => {
-                const next = { ...prev }
-                for (const t of media.trailers) if (t?.url && t?.thumbnail) next[t.url] = t.thumbnail
-                return next
-              })
-            }
-          } catch (mediaErr) {
-            console.warn('Failed to load selected steam version media:', mediaErr?.message)
+        // Posters are fetched by record so every linked season's trailer gets
+        // one, independent of the selected version's appid.
+        try {
+          const pairs = await window.electronAPI.getSteamMovieThumbnails?.(game.record_id, null) || []
+          if (pairs.length > 0) {
+            setMovieThumbs((prev) => {
+              const next = { ...prev }
+              for (const p of pairs) if (p?.url && p?.thumbnail) next[p.url] = p.thumbnail
+              return next
+            })
           }
+        } catch (mediaErr) {
+          console.warn('Failed to load record trailers:', mediaErr?.message)
         }
-        const urls = await window.electronAPI.getPreviews(game.record_id, selectedSteamAppId)
+        const urls = await window.electronAPI.getPreviews(game.record_id)
         const localPreviews = Array.isArray(urls) ? urls : []
         setPreviews(filterOutBanner(localPreviews, game.banner_url))
       } catch (err) {
@@ -380,14 +372,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     ;(async () => {
       try {
-        const selectedSteamAppId = (selectedVersion && selectedVersion.source === 'steam')
-          ? (selectedVersion.source_app_id ?? selectedVersion.sourceAppId ?? null)
-          : null
-        const pairs = await window.electronAPI.getSteamMovieThumbnails?.(game.record_id, selectedSteamAppId)
+        const pairs = await window.electronAPI.getSteamMovieThumbnails?.(game.record_id, null)
         if (cancelled || !Array.isArray(pairs) || pairs.length === 0) return
-        // Merge, don't replace: loadPreviews may have already populated thumbs
-        // for the selected Steam version via ensureSteamBrowseMedia (these two
-        // effects run in parallel). Replacing here would race/wipe those.
+        // Merge, don't replace: loadPreviews fetches the same record-wide
+        // thumbnails in parallel, so replacing here would wipe its entries.
         setMovieThumbs((prev) => {
           const next = { ...prev }
           for (const p of pairs) if (p?.url && p?.thumbnail) next[p.url] = p.thumbnail
@@ -669,28 +657,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const latestVersion = game.latestVersion || game.latest_version || ''
   const versionOptions = sortVersionsDesc(game.versions || [])
 
-  // Split previews into videos (trailers) and images, keeping each item's index
-  // in the original `previews` array so the lightbox (which indexes into that
-  // array) opens the right item from either section. Also dedupe by content key
-  // (Steam embeds a content hash in the filename) so the same image at different
-  // ?t= timestamps / CDN hosts isn't shown twice, even before a DB refresh
-  // cleans the stored dupes.
-  const previewContentKey = (url) => {
-    const s = String(url || '')
-    const p = s.split(/[?#]/)[0]
-    const hexes = p.match(/[0-9a-f]{16,}/gi)
-    if (hexes && hexes.length > 0) return hexes.sort((a, b) => b.length - a.length)[0].toLowerCase()
-    return p.split('/').filter(Boolean).slice(-2).join('/').toLowerCase()
-  }
-  const seenPreviewKeys = new Set()
-  const dedupedPreviews = previews
-    .map((url, index) => ({ url, index }))
-    .filter((p) => {
-      const k = previewContentKey(p.url)
-      if (seenPreviewKeys.has(k)) return false
-      seenPreviewKeys.add(k)
-      return true
-    })
+  // Keep each item's index in the original `previews` array so the lightbox
+  // (which indexes into that array) opens the right item from either section.
+  const dedupedPreviews = dedupePreviewsForDisplay(previews)
   const videoPreviews = dedupedPreviews.filter((p) => isVideoUrl(p.url))
   const imagePreviews = dedupedPreviews
     .filter((p) => !isVideoUrl(p.url))
