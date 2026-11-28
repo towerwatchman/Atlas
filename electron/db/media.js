@@ -1432,7 +1432,7 @@ const deleteCustomPreviews = (recordId, appPath, isDev) => {
 
       const customRows = await new Promise((res, rej) => {
         getDb().all(
-          `SELECT path, is_custom FROM previews WHERE record_id = ? AND is_custom = 1`,
+          `SELECT path, COALESCE(remote_url, path) AS identifier, is_custom FROM previews WHERE record_id = ? AND is_custom = 1`,
           [recordId],
           (err, rows) => (err ? rej(err) : res(rows || [])),
         );
@@ -1468,7 +1468,9 @@ const deleteCustomPreviews = (recordId, appPath, isDev) => {
       }
 
       // Normalize paths to match the forward-slash identifiers in preview_sort.
-      const identifiers = customRows.map((r) => normalizePath(r.path)).filter(Boolean);
+      const identifiers = customRows
+        .map((r) => normalizePath(r.identifier || r.path))
+        .filter(Boolean);
       if (identifiers.length > 0) {
         await new Promise((res, rej) => {
           const placeholders = identifiers.map(() => "?").join(",");

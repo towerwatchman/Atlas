@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import SafeImage from '../../ui/SafeImage.jsx'
 import SourceIcon from '../../ui/SourceIcon.jsx'
 import { SHOW_LOCATION_BADGES } from '../../../assets/icons/sourceIcons'
@@ -12,6 +12,12 @@ const IMAGE_EXTENSIONS = /\.(webp|png|jpe?g|gif|bmp|avif|jfif)$/i
 
 const gamesPlusBanner = (game, bannerUrl) =>
   isGamesPlusGame(game) && isLcPreviewUrl(bannerUrl) ? gamesPlusShieldSrc : bannerUrl
+
+const shortUrlLabel = (url) => {
+  const text = String(url || '').replace(/^https?:\/\//, '')
+  if (text.length <= 42) return text
+  return `${text.slice(0, 21)}…${text.slice(-21)}`
+}
 
 export default function MediaTab({
   game, bannerUrl, bannerMediaStatus,
@@ -28,33 +34,33 @@ export default function MediaTab({
   const [lightboxIndex, setLightboxIndex] = useState(null)
   const [previewOrder, setPreviewOrder] = useState(validPreviewUrls || [])
   const [dragIndex, setDragIndex] = useState(null)
-  const [cardOpen, setCardOpen] = useState(false)
   const [target, setTarget] = useState('preview')
   const [uploads, setUploads] = useState([])
   const [dropError, setDropError] = useState('')
   const [urlInput, setUrlInput] = useState('')
-  const [showUrlInput, setShowUrlInput] = useState(false)
-
-  const uploadingEntries = uploads.filter((u) => u.status === 'uploading')
-  const isUploading = uploadingEntries.length > 0
-  const overallProgress = isUploading
-    ? uploadingEntries.reduce((sum, u) => sum + (u.total ? u.progress / u.total : 0), 0) / uploadingEntries.length
-    : 0
+  const [sequential, setSequential] = useState(true)
+  const urlBoxRef = useRef(null)
+  const activityRef = useRef(null)
+  const dismissedIds = useRef(new Set())
 
   useEffect(() => {
     setPreviewOrder(validPreviewUrls || [])
   }, [validPreviewUrls])
 
   useEffect(() => {
-    setCardOpen(false)
-  }, [game.record_id])
+    const box = urlBoxRef.current
+    if (!box) return
+    box.style.height = 'auto'
+    box.style.height = `${Math.min(box.scrollHeight, window.innerHeight * 0.35)}px`
+  }, [urlInput])
 
   useEffect(() => {
-    if (lightboxIndex !== null) setCardOpen(false)
-  }, [lightboxIndex])
+    // New entries render first, so keep them in view when the list overflows.
+    if (activityRef.current) activityRef.current.scrollTop = 0
+  }, [uploads.length])
 
   const handleMediaProgress = useCallback((data) => {
-    if (!data?.id) return
+    if (!data?.id || dismissedIds.current.has(data.id)) return
     setUploads((prev) => {
       const exists = prev.find((u) => u.id === data.id)
       if (!exists && !data.done) {
@@ -78,19 +84,6 @@ export default function MediaTab({
       }
     }
   }, [handleMediaProgress])
-
-  useEffect(() => {
-    const timers = []
-    uploads.forEach((u) => {
-      if (u.status === 'done' || u.status === 'error') {
-        const timer = setTimeout(() => {
-          setUploads((prev) => prev.filter((x) => x.id !== u.id))
-        }, 2000)
-        timers.push(timer)
-      }
-    })
-    return () => timers.forEach(clearTimeout)
-  }, [uploads])
 
   const handleDragStart = (e, index) => {
     setDragIndex(index)
@@ -196,29 +189,47 @@ export default function MediaTab({
     processFiles(paths)
   }
 
+  const handleUrlPaste = (event) => {
+    event.preventDefault()
+    const text = event.clipboardData.getData('text').trim()
+    if (!text) return
+    setUrlInput((prev) => `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}${text}\n`)
+  }
+
   const handleUrlFetch = async () => {
-    const url = urlInput.trim()
-    if (!url) return
-    const id = crypto.randomUUID()
-    const name = url.split('/').pop()?.split('?')[0] || url
-    setUploads((prev) => [...prev, { id, name, progress: 0, total: 0, status: 'uploading' }])
+    const lines = urlInput.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
     setUrlInput('')
-    try {
-      if (target === 'banner') {
-        const result = await window.electronAPI.convertAndSaveBannerFromUrl(game.record_id, id, url)
-        setUploads((prev) => prev.map((u) => u.id === id ? { ...u, status: 'done', url: result?.url } : u))
-      } else {
-        const result = await window.electronAPI.addCustomPreviewFromUrl(game.record_id, id, url)
-        setUploads((prev) => prev.map((u) => u.id === id ? { ...u, status: 'done', url: result?.url } : u))
+    if (lines.length === 0) return
+    const urls = target === 'banner' ? lines.slice(0, 1) : lines
+    const items = urls.map((url) => ({
+      id: crypto.randomUUID(),
+      url,
+      name: url,
+      progress: 0,
+      total: 0,
+      status: 'uploading',
+    }))
+    setUploads((prev) => [...prev, ...items])
+    const download = async (item) => {
+      try {
+        const result = target === 'banner'
+          ? await window.electronAPI.convertAndSaveBannerFromUrl(game.record_id, item.id, item.url)
+          : await window.electronAPI.addCustomPreviewFromUrl(game.record_id, item.id, item.url)
+        setUploads((prev) => prev.map((u) => u.id === item.id ? { ...u, status: 'done', url: result?.url } : u))
+      } catch (err) {
+        setUploads((prev) => prev.map((u) => u.id === item.id ? { ...u, status: 'error', error: err.message } : u))
       }
-      onMediaChanged?.()
-    } catch (err) {
-      setUploads((prev) => prev.map((u) => u.id === id ? { ...u, status: 'error', error: err.message } : u))
     }
+    if (sequential) {
+      for (const item of items) await download(item)
+    } else {
+      await Promise.all(items.map(download))
+    }
+    onMediaChanged?.()
   }
 
   return (
-    <div className="flex flex-col flex-grow gap-4 relative">
+    <div className="flex h-full gap-4 relative min-h-0">
       {importProgress.text && (
         <div className="absolute bottom-[60px] left-1/2 transform -translate-x-1/2 w-[800px] bg-primary flex items-center justify-center p-2 z-[1500] border border-border opacity-95">
           <div className="flex items-center w-[800px]">
@@ -235,6 +246,7 @@ export default function MediaTab({
         </div>
       )}
 
+      <div className="flex flex-col flex-1 min-w-0 gap-4">
       <div className="flex justify-end gap-2">
         <button
           onClick={handleOpenImageFolder}
@@ -354,157 +366,143 @@ export default function MediaTab({
         </div>
       </div>
 
-      {/* FAB */}
-      {lightboxIndex === null && (
+    </div>
+
+    <aside className="w-[360px] shrink-0 h-full min-h-0 border-l border-border flex flex-col gap-3 p-3">
+      <div className="flex items-center justify-between -mt-2">
+        <span className="text-sm font-semibold text-text">Add Media</span>
         <button
-          onClick={() => setCardOpen((v) => !v)}
-          className={`fixed bottom-20 right-4 w-14 h-14 shadow-lg flex items-center justify-center z-[1600] bg-accent hover:bg-accentHover fab-morph ${
-            cardOpen ? 'is-circle rounded-[50%]' : 'rounded-xl'
-          } ${isUploading ? 'ring-2 ring-accent/40' : ''}`}
-          title={isUploading ? 'Uploading…' : 'Add media'}
+          type="button"
+          onClick={() => {
+            uploads.forEach((u) => dismissedIds.current.add(u.id))
+            setUploads([])
+          }}
+          aria-label="Clear activity"
+          className="px-2 py-1 bg-button hover:bg-buttonHover rounded text-xs text-text"
         >
-          <i className="fab-icon-default fas fa-arrow-up-from-bracket text-white text-lg"></i>
-          <i className="fab-icon-circle fas fa-xmark text-white text-lg"></i>
-
-          {isUploading && (
-            <svg viewBox="0 0 50 50" className="w-6 h-6 text-white">
-              <circle
-                cx="25" cy="25" r="22"
-                fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="3"
-              />
-              <circle
-                cx="25" cy="25" r="22"
-                fill="none" stroke="currentColor" strokeWidth="3"
-                strokeLinecap="round"
-                strokeDasharray={138.2}
-                strokeDashoffset={138.2 * (1 - overallProgress)}
-                transform="rotate(-90 25 25)"
-                className="transition-[stroke-dashoffset] duration-300 ease-out"
-              />
-              <text x="25" y="28" textAnchor="middle" fill="currentColor" fontSize="11" fontWeight="600">
-                {Math.round(overallProgress * 100)}
-              </text>
-            </svg>
-          )}
+          Clear
         </button>
-      )}
-
-      {/* Upload card */}
-      {cardOpen && lightboxIndex === null && (
-        <div
-          className="fixed bottom-[148px] right-4 w-[360px] bg-secondary border border-border rounded-md shadow-xl z-[1600] flex flex-col max-h-[500px]"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={handleDropZone}
-        >
-          <div className="p-3 border-b border-border flex items-center justify-between">
-            <span className="text-sm font-semibold text-text">Add Media</span>
-            <div className="flex rounded overflow-hidden border border-border">
-              <button
-                onClick={() => setTarget('preview')}
-                className={`px-3 py-1 text-xs ${target === 'preview' ? 'bg-accent text-white' : 'bg-button text-text'}`}
-              >
-                Preview
-              </button>
-              <button
-                onClick={() => setTarget('banner')}
-                className={`px-3 py-1 text-xs ${target === 'banner' ? 'bg-accent text-white' : 'bg-button text-text'}`}
-              >
-                Banner
-              </button>
-            </div>
-          </div>
-
-          <div className="p-3 space-y-3">
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={handleFileSelect}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  handleFileSelect()
-                }
-              }}
-              onDragOver={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-              }}
-              onDrop={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                handleDropZone(e)
-              }}
-              className="flex flex-col items-center justify-center gap-1 p-4 border-2 border-dashed border-border rounded-lg cursor-pointer hover:border-muted transition-colors"
-            >
-              <i className="fas fa-cloud-upload-alt text-lg text-muted"></i>
-              <span className="text-xs text-text text-center">
-                Drag here to upload or{' '}
-                <span className="text-accent underline underline-offset-2">browse</span>{' '}
+      </div>
+      <div ref={activityRef} className="flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-2">
+        {[...uploads].reverse().map((u) => (
+          <div key={u.id} className="bg-primary border border-border rounded p-2">
+            <div className="flex items-center gap-2 text-xs text-text mb-1">
+              <span className="truncate flex-1" title={u.name}>{shortUrlLabel(u.name)}</span>
+              <span className="shrink-0">
+                {u.status === 'done' && 'Done'}
+                {u.status === 'error' && 'Error'}
+                {u.status === 'uploading' && `${u.progress}/${u.total || '?'}`}
               </span>
-              <span className="text-[10px] text-muted">
-                {target === 'preview' ? 'Images, GIFs, WebP, MP4' : 'Banner image'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
               <button
-                onClick={() => setShowUrlInput((v) => !v)}
-                className="px-3 py-1 bg-button hover:bg-buttonHover rounded text-xs text-text"
+                type="button"
+                onClick={() => {
+                  dismissedIds.current.add(u.id)
+                  setUploads((prev) => prev.filter((item) => item.id !== u.id))
+                }}
+                aria-label={`Dismiss ${u.name}`}
+                className="px-1 text-muted hover:text-text"
               >
-                Paste URL
+                ×
               </button>
-              {showUrlInput && (
-                <div className="flex-1 flex gap-2">
-                  <input
-                    type="text"
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://..."
-                    className="flex-1 bg-primary border border-border rounded px-2 py-1 text-xs text-text"
-                    onKeyDown={(e) => e.key === 'Enter' && handleUrlFetch()}
-                  />
-                  <button
-                    onClick={handleUrlFetch}
-                    className="px-3 py-1 bg-accent text-white rounded text-xs hover:bg-accentHover"
-                  >
-                    Fetch
-                  </button>
-                </div>
-              )}
             </div>
-
-            {dropError && (
-              <p className="text-xs text-danger" role="alert">{dropError}</p>
-            )}
-
-            {uploads.length > 0 && (
-              <div className="space-y-2 max-h-[200px] overflow-y-auto">
-                {uploads.map((u) => (
-                  <div key={u.id} className="bg-primary border border-border rounded p-2">
-                    <div className="flex items-center justify-between text-xs text-text mb-1">
-                      <span className="truncate flex-1">{u.name}</span>
-                      <span className="ml-2 shrink-0">
-                        {u.status === 'done' && 'Done'}
-                        {u.status === 'error' && 'Error'}
-                        {u.status === 'uploading' && `${u.progress}/${u.total || '?'}`}
-                      </span>
-                    </div>
-                    {(u.status === 'uploading' || u.status === 'done') && (
-                      <div className="h-2 bg-progressBackground rounded overflow-hidden">
-                        <div
-                          className={`h-full ${u.status === 'error' ? 'bg-danger' : 'bg-progressForeground'}`}
-                          style={{ width: `${u.total ? (u.progress / u.total) * 100 : 0}%` }}
-                        ></div>
-                      </div>
-                    )}
-                    {u.error && <p className="text-[10px] text-danger mt-1">{u.error}</p>}
-                  </div>
-                ))}
+            {(u.status === 'uploading' || u.status === 'done') && (
+              <div className="h-2 bg-progressBackground rounded overflow-hidden">
+                <div
+                  className="h-full bg-progressForeground"
+                  style={{ width: `${u.total ? (u.progress / u.total) * 100 : 0}%` }}
+                ></div>
               </div>
             )}
+            {u.error && <p className="text-[10px] text-danger mt-1">{u.error}</p>}
           </div>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3">
+      <div className="flex justify-center">
+        <div className="flex rounded overflow-hidden border border-border">
+          <button
+            onClick={() => setTarget('preview')}
+            className={`px-3 py-1 text-xs ${target === 'preview' ? 'bg-accent text-white' : 'bg-button text-text'}`}
+          >
+            Preview
+          </button>
+          <button
+            onClick={() => setTarget('banner')}
+            className={`px-3 py-1 text-xs ${target === 'banner' ? 'bg-accent text-white' : 'bg-button text-text'}`}
+          >
+            Banner
+          </button>
         </div>
+      </div>
+
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={handleFileSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            handleFileSelect()
+          }
+        }}
+        onDragOver={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          handleDropZone(e)
+        }}
+        className="flex flex-col items-center justify-center gap-1 p-4 border-2 border-dashed border-border rounded-lg cursor-pointer hover:border-muted transition-colors"
+      >
+        <i className="fas fa-cloud-upload-alt text-lg text-muted"></i>
+        <span className="text-xs text-text text-center">
+          Drag here to upload or{' '}
+          <span className="text-accent underline underline-offset-2">browse</span>{' '}
+        </span>
+        <span className="text-[10px] text-muted">
+          {target === 'preview' ? 'Images, GIFs, WebP, MP4' : 'Banner image'}
+        </span>
+      </div>
+
+      {dropError && (
+        <p className="text-xs text-danger" role="alert">{dropError}</p>
       )}
+
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-text">Paste URLs</span>
+          {urlInput.trim() && (
+            <button
+              onClick={handleUrlFetch}
+              className="px-3 py-1 bg-accent text-white rounded text-xs hover:bg-accentHover"
+            >
+              Add Links
+            </button>
+          )}
+        </div>
+        <textarea
+          ref={urlBoxRef}
+          value={urlInput}
+          onChange={(e) => setUrlInput(e.target.value)}
+          onPaste={handleUrlPaste}
+          placeholder="One URL per line"
+          rows={4}
+          className="w-full bg-primary border border-border rounded px-2 py-1 text-xs text-text resize-none overflow-y-auto"
+        />
+        <label className="flex items-center gap-2 text-xs text-text">
+          <input
+            type="checkbox"
+            checked={sequential}
+            onChange={(e) => setSequential(e.target.checked)}
+          />
+          Download sequentially
+        </label>
+      </div>
+      </div>
+    </aside>
 
       <PreviewLightbox
         previews={validPreviewUrls || []}

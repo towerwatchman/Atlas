@@ -724,6 +724,35 @@ describe('deleteCustomPreviews', () => {
     expect(dlSort).not.toBeNull()
   })
 
+  it('removes the sort row for a Windows-style local custom path', async () => {
+    const { dataDir } = await openFreshDatabase()
+    const nativePath = 'data\\images\\1\\local.webp'
+    await updatePreviews(1, nativePath, null, true)
+    await insertPreviewSortRow(1, nativePath, -1)
+
+    await deleteCustomPreviews(1, dataDir, false)
+
+    const sort = await getDbGet(
+      'SELECT * FROM preview_sort WHERE record_id = 1 AND identifier = ?',
+      ['data/images/1/local.webp']
+    )
+    expect(sort).toBeNull()
+  })
+
+  it('removes the sort row for a URL-keyed custom preview', async () => {
+    const { dataDir } = await openFreshDatabase()
+    await updatePreviews(1, 'data/images/1/url.webp', 'https://example.com/custom.jpg', true)
+    await insertPreviewSortRow(1, 'https://example.com/custom.jpg', -1)
+
+    await deleteCustomPreviews(1, dataDir, false)
+
+    const sort = await getDbGet(
+      'SELECT * FROM preview_sort WHERE record_id = 1 AND identifier = ?',
+      ['https://example.com/custom.jpg']
+    )
+    expect(sort).toBeNull()
+  })
+
   it('does nothing when no custom previews exist', async () => {
     const { dataDir } = await openFreshDatabase()
 
@@ -766,7 +795,7 @@ describe('clear-preview-sort behaviour', () => {
     await insertPreviewSortRow(1, 'data/images/1/custom.webp', 1)
 
     // Simulate what clear-preview-sort does at the DB level.
-    // Uses REPLACE(path, '\\', '/') to match normalized identifiers.
+    // Uses the custom preview identifier: remote URL or normalized path.
     await new Promise((resolve, reject) => {
       dbIndex.db.serialize(() => {
         dbIndex.db.run('BEGIN TRANSACTION')
@@ -774,7 +803,7 @@ describe('clear-preview-sort behaviour', () => {
         dbIndex.db.run(
           `UPDATE preview_sort SET position = -1
            WHERE record_id = ? AND identifier IN (
-             SELECT REPLACE(path, '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+             SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
            )`,
           [1, 1]
         )
@@ -782,7 +811,7 @@ describe('clear-preview-sort behaviour', () => {
         dbIndex.db.run(
           `DELETE FROM preview_sort
            WHERE record_id = ? AND identifier NOT IN (
-             SELECT REPLACE(path, '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+             SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
            )`,
           [1, 1],
           (err) => err ? reject(err) : resolve()

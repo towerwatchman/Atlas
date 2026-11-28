@@ -6,7 +6,7 @@ const fs = require('fs')
 const crypto = require('crypto')
 const axios = require('axios')
 const {
-  downloadImages, buildBannerBaseName,
+  downloadImages, withMediaAuthHeaders, buildBannerBaseName,
 } = require('../imageUtils')
 const { orderPreviewsBySource } = require('../db/mediaSources')
 const { getSteamIDbyRecord } = require('../db/steam')
@@ -1033,14 +1033,14 @@ module.exports = function registerMediaHandlers(ctx) {
       await run(
         `UPDATE preview_sort SET position = -1
          WHERE record_id = ? AND identifier IN (
-           SELECT REPLACE(path, '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+           SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
          )`,
         [recordId, recordId],
       )
       await run(
         `DELETE FROM preview_sort
          WHERE record_id = ? AND identifier NOT IN (
-           SELECT REPLACE(path, '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+           SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
          )`,
         [recordId, recordId],
       )
@@ -1217,7 +1217,18 @@ module.exports = function registerMediaHandlers(ctx) {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         throw new Error('Only http and https URLs are supported')
       }
-      const ext = safeImageExtension(path.extname(parsed.pathname))
+      // LewdCorner attachment URLs hide the image type behind a numeric id.
+      let finalSegment = ''
+      let decoded = true
+      try {
+        finalSegment = decodeURIComponent(parsed.pathname.replace(/\/+$/, '').split('/').pop() || '')
+      } catch {
+        decoded = false
+      }
+      const typeMatch = finalSegment.match(/[-_.](webp|png|jpe?g|gif|bmp|avif|jfif)(?:\.\d+)?$/i)
+      const ext = typeMatch
+        ? safeImageExtension(`.${typeMatch[1].toLowerCase()}`)
+        : decoded ? safeImageExtension(path.extname(parsed.pathname)) : null
       if (!ext) {
         throw new Error(`That URL does not point at an image. Supported: ${CUSTOM_IMAGE_EXTENSION_LIST}`)
       }
@@ -1237,9 +1248,9 @@ module.exports = function registerMediaHandlers(ctx) {
         // A preview is an image. Without a cap a mistyped URL pointing at a
         // disk image would fill the drive.
         maxContentLength: CUSTOM_PREVIEW_MAX_BYTES,
-        headers: {
+        headers: withMediaAuthHeaders(url, {
           'User-Agent': 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)',
-        },
+        }),
       })
 
       const totalLength = Number(response.headers?.['content-length']) || 0
@@ -1274,7 +1285,9 @@ module.exports = function registerMediaHandlers(ctx) {
 
       // relPath computed above (with collision-checked unique id)
       await updatePreviews(recordId, relPath, url, true)
-      await insertPreviewSortRow(recordId, relPath, -1)
+      // A URL custom preview is displayed with its remote URL as the stable
+      // identifier, so its sort row must use that key too.
+      await insertPreviewSortRow(recordId, url, -1)
       const absolutePath = normalizePath(path.join(getAssetBasePath(), relPath))
       const displayUrl = `atlas-media://local/${encodeURIComponent(absolutePath)}`
       emitPreviewProgress(event, id, downloaded, totalLength, true, displayUrl)
@@ -1303,9 +1316,9 @@ module.exports = function registerMediaHandlers(ctx) {
       const response = await axios.get(url, {
         responseType: 'arraybuffer',
         maxRedirects: 5,
-        headers: {
+        headers: withMediaAuthHeaders(url, {
           'User-Agent': 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)',
-        },
+        }),
       })
       const totalLength = Number(response.headers?.['content-length']) || response.data?.length || 0
       emitPreviewProgress(event, id, totalLength, totalLength, false)

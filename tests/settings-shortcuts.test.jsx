@@ -208,6 +208,6 @@ describe('Shortcuts settings editor', () => {
   it('removed the dead shortcuts CSS block', () => {
     const css = read('src/assets/css/main.css')
     expect(css.includes('.shortcuts-')).toBe(false)
-    has(css, '.fab-morph.is-circle')
+    expect(css.includes('.fab-morph')).toBe(false)
   })
 })
