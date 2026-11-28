@@ -31,6 +31,9 @@ beforeEach(() => {
     const fromMediaIpc = parent && /ipc[\\/]media\.js$/.test(parent.filename || '')
     if (request === '../imageUtils' && fromMediaIpc) return imageUtilsStub
     if (request === '../db/steam' && fromMediaIpc) return steamStub
+    if (request === '../db/lewdcorner' && fromMediaIpc) {
+      return { isGamesPlusTitle: async () => false, isGamesPlusTitleByRecord: async () => false }
+    }
     return originalLoad.call(this, request, parent, isMain)
   }
   restoreLoad = () => { Module._load = originalLoad }
@@ -60,7 +63,6 @@ describe('update-previews video filter', () => {
     })
 
     const handler = ipcHandlers.get('update-previews')
-    expect(handler).toBeDefined()
     const event = { sender: { isDestroyed: () => false, send: () => {} } }
     await handler(event, 1)
 

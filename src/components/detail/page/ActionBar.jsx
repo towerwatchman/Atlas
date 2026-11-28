@@ -27,6 +27,9 @@ export default function ActionBar({
   // Opens the mirror picker. Falls back to the old behaviour when the
   // caller has not wired it, so the button is never dead.
   onOpenUpdate = null,
+  // A games+ title with no other source has an INSTALL button that opens local
+  // import instead of the blocked mirrors.
+  manualInstallOnly = false,
 }) {
   // Routing lives in gameDetailUtils.resolveActionBarRoutes so it is asserted
   // rather than expressed as a chain of || inside JSX — see the note there on
@@ -41,6 +44,7 @@ export default function ActionBar({
     installSources,
   })
   const showInstallCta = routes.showInstallCta
+  const installRoute = manualInstallOnly && showInstallCta ? 'localImport' : routes.installRoute
   // One lookup, so the handler and the label cannot disagree. They used to:
   // the click went through `installRoute` and the label through a separate
   // `steamInstallCta` expression, and only the latter decided whether the
@@ -52,7 +56,7 @@ export default function ActionBar({
     picker: onOpenInstallSources,
     localImport: onToggleLocalImport,
   }
-  const onInstallCta = INSTALL_HANDLERS[routes.installRoute] || onToggleLocalImport
+  const onInstallCta = INSTALL_HANDLERS[installRoute] || onToggleLocalImport
   // Manual install lives behind a caret rather than in a button of its own: it is
   // a real route into the library but not the common one, and a full-size button
   // of its own competed with the primary action for attention and width.
@@ -111,7 +115,7 @@ export default function ActionBar({
       icon: 'fas fa-file-import',
       onSelect: onToggleLocalImport,
     },
-  ]
+  ].filter((item) => !manualInstallOnly || item.id === 'manual-install')
   // The INSTALL button is an INSTALL button. It used to become a Steam handoff
   // whenever a Steam mapping existed -- glyph and all -- which both hid the
   // other sources and told the user the decision had already been made. The

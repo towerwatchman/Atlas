@@ -7,6 +7,7 @@ import VersionsTab from './window/VersionsTab.jsx'
 import MediaTab from './window/MediaTab.jsx'
 import MappingsTab from './window/MappingsTab.jsx'
 import ConfirmModal from '../ui/ConfirmModal.jsx'
+import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import { sanitizePercentText } from '../../utils/formatPercent.js'
 import { effectiveTitlePlaystate } from '../../utils/playstates.js'
 import { formatVersionDate } from '../../utils/formatVersionDate.js'
@@ -210,6 +211,7 @@ const GameDetailWindow = () => {
   const [mappingModalOpen, setMappingModalOpen] = useState(false)
   const [mappingDraft, setMappingDraft] = useState({ f95: '', steam: '', gog: '', lewdcorner: '' })
   const [mappingBusy, setMappingBusy] = useState(false)
+  const [externalLinksModalOpen, setExternalLinksModalOpen] = useState(false)
   const [dataReceived, setDataReceived] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const dataHandledRef = useRef(false)
@@ -939,7 +941,16 @@ const GameDetailWindow = () => {
   const saveManualMappings = async () => {
     setMappingBusy(true)
     try {
+      // The same blob also holds links saved by the external links editor.
+      let existing = {}
+      try {
+        const current = await window.electronAPI?.getManualMappings?.(game.record_id)
+        if (current?.success !== false) existing = current?.mappings || current || {}
+      } catch (err) {
+        console.error('Failed to load manual mappings before save:', err)
+      }
       const mappings = {
+        ...existing,
         f95_id: mappingDraft.f95,
         steam_appid: mappingDraft.steam,
         gog_id: mappingDraft.gog,
@@ -957,6 +968,8 @@ const GameDetailWindow = () => {
       setMappingBusy(false)
     }
   }
+
+  const openExternalLinksModal = () => setExternalLinksModalOpen(true)
 
   // ── Derived state ─────────────────────────────────────────────────────────
   const bannerMediaStatus = bannerUrl
@@ -1070,6 +1083,7 @@ const GameDetailWindow = () => {
               <MappingsTab
                 game={game}
                 onAddMapping={openMappingModal}
+                onEditExternalLinks={openExternalLinksModal}
               />
             )}
           </div>
@@ -1264,6 +1278,12 @@ const GameDetailWindow = () => {
           </div>
         </div>
       )}
+      <ExternalLinksEditor
+        open={externalLinksModalOpen}
+        recordId={game.record_id}
+        onClose={() => setExternalLinksModalOpen(false)}
+        onSaved={(updatedGame) => { if (updatedGame) refreshFromGame(updatedGame, selectedVersion) }}
+      />
     </div>
   )
 }

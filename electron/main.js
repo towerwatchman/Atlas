@@ -101,6 +101,7 @@ const {
 const { bootstrapLastSeenWatermarks } = require('./db/catalogIndex')
 const { runBackgroundCatalogIndexRebuild } = require('./db/catalogIndexBackground')
 const { buildDefaultConfig, mergeWithDefaults } = require('./config/configSchema')
+const { setRuntimeConfig } = require('./config/runtimeConfig')
 // Shared across main.js, ipc/importer.js and ipc/games.js. Was a local Map here
 // passed through ctx, which module-level functions in importer.js could not
 // see -- see library/recentlyDeleted.js for what that cost.
@@ -2212,6 +2213,7 @@ app.whenReady().then(async () => {
     fs.writeFileSync(configPath, ini.stringify(defaultConfig))
     nsfwConfigured = false
   }
+  setRuntimeConfig(appConfig)
 
   // Move the active banner layout out of config.ini and into its own file. It was
   // 18,421 bytes on a real config -- 89% of the whole file -- which made
@@ -2375,7 +2377,9 @@ app.whenReady().then(async () => {
   Object.defineProperty(ctx, 'importerWindow', { get: () => importerWindow })
   Object.defineProperty(ctx, 'appConfig', {
     get: () => appConfig,
-    set: (v) => { appConfig = v },
+    // IPC saves assign through this setter, so the runtime snapshot used by
+    // the catalog query builders must follow every write, not just app startup.
+    set: (v) => { appConfig = v; setRuntimeConfig(v) },
   })
   // ipc/extension.js has always called ctx.getConfig() and ctx.saveSettings(),
   // but neither was ever on ctx -- so save-extension-settings threw and the
@@ -2385,6 +2389,7 @@ app.whenReady().then(async () => {
   Object.defineProperty(ctx, 'saveSettings', {
     value: (newConfig) => {
       appConfig = newConfig
+      setRuntimeConfig(appConfig)
       writeConfigSafely()
       return appConfig
     },

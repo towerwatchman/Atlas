@@ -16,6 +16,7 @@ const {
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
 const { getLcUserTier } = require('../accounts/accountStore')
+const { getGamesPlusCatalogGuard } = require('../config/runtimeConfig')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
@@ -1460,6 +1461,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     // an unauthenticated user must not see members-only content.
     if (getLcUserTier() !== 'VIP') {
       filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free')`);
+    }
+    // Same shape as the index guard: keep a games+ LC title when it is also
+    // reachable elsewhere. An atlas tile can carry its Steam link only in JSON.
+    if (getGamesPlusCatalogGuard()) {
+      filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL OR catalog.external_ids LIKE '%"steam_appid"%' OR catalog.external_ids LIKE '%"steam_appids"%' OR catalog.external_ids LIKE '%"steam_id"%' OR catalog.external_ids LIKE '%"steamAppId"%' OR catalog.external_ids LIKE '%"steamId"%' OR catalog.siteUrl LIKE '%store.steampowered.com/app/%')`);
     }
     const toArray = (value) => {
       if (Array.isArray(value)) return value.filter((item) => item !== undefined && item !== null && String(item).trim() !== '').map(String);

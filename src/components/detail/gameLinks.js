@@ -14,6 +14,7 @@
 import { buildExternalLinks, groupLinksByParent } from './externalLinks.js'
 import { getMappedSteamAppId, getMappedGogId } from './page/gameDetailUtils.js'
 import gogLogo from '../../assets/icons/gog_logo.svg'
+import { hasNonLcSource, isGamesPlusGame, isLcPreviewUrl } from '../../utils/gamesPlus.js'
 
 export const isValidHttpUrl = (url) => /^https?:\/\//i.test(String(url || '').trim())
 
@@ -62,13 +63,21 @@ export const buildGameLinks = (game = {}) => {
     links.push(link)
   }
 
+  const gamesPlus = isGamesPlusGame(game)
+  // Block LC links for games+ titles.
+  const hideAllCatalog = gamesPlus && !hasNonLcSource(game)
+  const pushCatalog = (link) => {
+    if (gamesPlus && isLcPreviewUrl(link.url)) return
+    if (hideAllCatalog) return
+    push(link)
+  }
   const siteUrl = String(game.siteUrl || game.site_url || '').trim()
   if (isValidHttpUrl(siteUrl)) {
     const isLc = siteUrl.includes('lewdcorner.com')
     const displayId = threadIdFromUrl(
       isLc ? (game.lc_id || game.lcId || siteUrl) : (game.f95_id || siteUrl),
     )
-    push({
+    pushCatalog({
       key: 'f95_thread',
       label: isLc ? 'LewdCorner' : 'F95 Thread',
       value: displayId || siteUrl,
@@ -80,7 +89,7 @@ export const buildGameLinks = (game = {}) => {
   const lewdCornerUrl = String(game.lewdCornerSiteUrl || game.lewdcornerSiteUrl || '').trim()
   if (isValidHttpUrl(lewdCornerUrl)) {
     const displayId = threadIdFromUrl(game.lc_id || game.lcId || lewdCornerUrl)
-    push({
+    pushCatalog({
       key: 'lewdcorner',
       label: 'LewdCorner',
       value: displayId || lewdCornerUrl,
@@ -94,7 +103,7 @@ export const buildGameLinks = (game = {}) => {
   // to be injected explicitly or those titles show no store link at all.
   const steamAppId = getMappedSteamAppId(game)
   if (steamAppId) {
-    push({
+    pushCatalog({
       key: 'steam_appid',
       label: 'Steam',
       value: String(steamAppId),
@@ -105,7 +114,7 @@ export const buildGameLinks = (game = {}) => {
 
   const gogId = getMappedGogId(game)
   if (gogId) {
-    push({
+    pushCatalog({
       key: 'gog_id',
       label: 'GOG',
       value: String(gogId),
@@ -118,7 +127,7 @@ export const buildGameLinks = (game = {}) => {
   // Everything else (patreon, itch, discord, website, extra Steam appids from
   // admin manual links, …). Exact-URL duplicates of the above are dropped by
   // `push`, so a mapping and its matching external id can't both render.
-  for (const link of buildExternalLinks(game.external_ids)) push(link)
+  for (const link of buildExternalLinks(game.external_ids)) pushCatalog(link)
   // Manual (user-set) ids are a real source of links — MappingsTab already treats
   // them as such — so they belong in the same list rather than only in the
   // mappings table.

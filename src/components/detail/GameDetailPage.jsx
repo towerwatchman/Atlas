@@ -26,10 +26,13 @@ import {
   seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
+import { parseExternalIds } from './externalLinks.js'
+import { hasNonLcSource, isGamesPlusGame, isLcPreviewUrl } from '../../utils/gamesPlus.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
 import GogIcon from '../ui/GogIcon.jsx'
 import ExternalLinksSection from './ExternalLinksSection.jsx'
+import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import PlaystatePicker from '../ui/PlaystatePicker.jsx'
 import { effectiveTitlePlaystate } from '../../utils/playstates.js'
 import { toMediaSrc } from '../../utils/mediaSrc.js'
@@ -164,6 +167,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [selectedVersion, setSelectedVersion] = useState(null)
   const [isRefreshingMedia, setIsRefreshingMedia] = useState(false)
   const [refreshModalOpen, setRefreshModalOpen] = useState(false)
+  const [externalLinksModalOpen, setExternalLinksModalOpen] = useState(false)
   // Which sources the user has enabled in Settings > Metadata. Null until the
   // config has been read, which is NOT the same as 'none': null means "do not
   // know yet" and resolveInstallSources reads it as "all", so the picker never
@@ -320,7 +324,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             gog_id: game.gog_id || game.gog_appid,
           })
           const safeUrls = Array.isArray(urls) ? urls : []
+          // The catalog row carries raw LewdCorner URLs. With the query gated,
+          // the fallback must not inject those same URLs back into the strip.
           const snapshotPreviews = splitPreviewUrls(game.preview_urls || game.previewUrls)
+            .filter((url) => !isGamesPlusGame(game) || !isLcPreviewUrl(url))
           // Season trailers first, then the browse query result (which already
           // includes the season's screens), then the snapshot fallback.
           const merged = [...new Set([...trailerUrls, ...safeUrls, ...(safeUrls.length === 0 && trailerUrls.length === 0 ? snapshotPreviews : [])])]
@@ -343,7 +350,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           console.warn('Failed to load record trailers:', mediaErr?.message)
         }
         const urls = await window.electronAPI.getPreviews(game.record_id)
-        const localPreviews = Array.isArray(urls) ? urls : []
+        const localPreviews = Array.isArray(urls)
+          ? urls.filter((url) => !isGamesPlusGame(game) || !isLcPreviewUrl(url))
+          : []
         setPreviews(filterOutBanner(localPreviews, game.banner_url))
       } catch (err) {
         console.error('Failed to load previews:', err)
@@ -816,7 +825,16 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canManageLocalTitle) return
     await window.electronAPI.openGameProperties(game.record_id)
   }
-  const openWebsite = async () => { if (game.siteUrl) await window.electronAPI.openExternalUrl(game.siteUrl) }
+  const gamesPlus = isGamesPlusGame(game)
+  const manualInstallOnly = gamesPlus && !hasNonLcSource(game)
+  const manualWebsite = parseExternalIds(game.manual_external_ids).website
+  const websiteUrl = manualWebsite || game.siteUrl
+  const hideWebsite = gamesPlus && !manualWebsite
+    && (!hasNonLcSource(game) || isLcPreviewUrl(game.siteUrl))
+  const openWebsite = async () => {
+    if (!websiteUrl || hideWebsite) return
+    await window.electronAPI.openExternalUrl(websiteUrl)
+  }
   const openGog = gogId
     ? async () => {
         const url = gogStoreUrl(game, gogId)
@@ -1299,6 +1317,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         latestVersion={latestVersion}
         canLaunch={canLaunch}
         canInstallFromDetail={canInstallFromDetail}
+        manualInstallOnly={manualInstallOnly}
         onSteamInstall={steamInstall}
         onGogInstall={gogInstall}
         installSources={installSources}
@@ -1348,7 +1367,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {game.siteUrl && (
+              {websiteUrl && !hideWebsite && (
                 <button
                   onClick={openWebsite}
                   disabled={localImportBusy || catalogImportBusy}
@@ -1747,7 +1766,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 </div>
               </section>
             ),
-            links: <ExternalLinksSection groups={externalLinkGroups} />,
+            links: <ExternalLinksSection
+              groups={externalLinkGroups}
+              onEditLinks={game.isCatalogEntry === true ? undefined : () => setExternalLinksModalOpen(true)}
+            />,
             // Editable here as well as in the properties window. When an
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
@@ -1821,6 +1843,13 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         busy={isRefreshingMedia}
         onConfirm={doRefreshMedia}
         onClose={() => { if (!isRefreshingMedia) setRefreshModalOpen(false) }}
+      />
+
+      <ExternalLinksEditor
+        open={externalLinksModalOpen}
+        recordId={game.record_id}
+        onClose={() => setExternalLinksModalOpen(false)}
+        onSaved={() => onRefresh?.(game.record_id)}
       />
 
       {/* Only ever opened by ActionBar's 'picker' route, which needs two or

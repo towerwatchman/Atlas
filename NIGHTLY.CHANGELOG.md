@@ -16,6 +16,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - **feat(settings)**: game list and filter sidebar visibility persist across views and restarts.
 - **changed(themes)**: accent strip follows the active theme's setting.
 - **fix(media)**: show all linked Steam trailers and merge season previews on installed titles.
+- **changed(media)**: block media, downloads and catalog links from games+ titles. Add a option gate in accounts for games+ browsing.
+- **changed(edit)**: Allow edit external links in Game Details as well as Edit Details -> Mappings 
 
 ## 0.9.15-nightly.525
 

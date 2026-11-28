@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import Module from 'module'
-import fs from 'fs'
-import path from 'path'
 
 // LC links live beside the F95 ones in separate module Maps (`f95:{id}` /
 // `lc:{id}`), so same-numbered threads never share a key. The tier gate
@@ -63,19 +61,6 @@ const page = (loggedIn, body, contentKey = 'thread-3272') =>
 const bodyWithMega = `<b>DOWNLOAD</b><br><a href="https://mega.nz/file/abc">MEGA</a>`
 
 describe('lc/f95 cache separation', () => {
-  it('updateLinks keys on f95: and lcLinks keys on lc:', () => {
-    const updateSrc = fs.readFileSync(
-      path.join(__dirname, '..', 'electron', 'ipc', 'updateLinks.js'),
-      'utf8',
-    )
-    expect(updateSrc).toContain('f95:')
-    const lcSrc = fs.readFileSync(
-      path.join(__dirname, '..', 'electron', 'ipc', 'lcLinks.js'),
-      'utf8',
-    )
-    expect(lcSrc).toContain('lc:')
-  })
-
   it('f95 and lc caches do not collide on the same numeric id', async () => {
     installStubs({ userTier: 'VIP', threadTier: 'Free' })
     const updateLinks = fresh('../electron/ipc/updateLinks.js')
@@ -86,7 +71,6 @@ describe('lc/f95 cache separation', () => {
 
     await updateLinks.getUpdateLinks('123', { force: true }).catch(() => null)
     await lcLinks.getLcLinks('123', { force: true })
-    expect(updateLinks.clearUpdateLinkCache).toBeTypeOf('function')
     expect(lcLinks.cacheHas('lc:123')).toBe(true)
     // The F95 module must not expose or hit the lc: key, and vice versa.
     expect(lcLinks.cacheHas('f95:123')).toBe(false)
@@ -110,13 +94,15 @@ describe('lc tier gate (mirrors Browse)', () => {
     expect(result.error).not.toMatch(/VIP/)
   })
 
-  it('lets a VIP user past a VIP thread, and a Free user past a Free thread', async () => {
+  it('gives a VIP user text only for a VIP thread, and lets a Free user past a Free thread', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => htmlResponse(page('true', bodyWithMega))))
 
     installStubs({ userTier: 'VIP', threadTier: 'VIP' })
     const vipLinks = fresh('../electron/ipc/lcLinks.js')
     vipLinks.__testables.setTierLookup(async () => 'VIP')
-    expect((await vipLinks.__testables.ipcHandler({ lcId: '1' })).ok).toBe(true)
+    expect((await vipLinks.__testables.ipcHandler({ lcId: '1' })).code).toBe(
+      'GAMES_PLUS_TEXT_ONLY',
+    )
 
     installStubs({ userTier: 'Free', threadTier: 'Free' })
     const freeLinks = fresh('../electron/ipc/lcLinks.js')

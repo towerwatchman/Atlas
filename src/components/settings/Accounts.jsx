@@ -22,11 +22,13 @@ const Accounts = () => {
   // Named for the checkbox, not the setting: the box is ticked only when the
   // user has turned auto-resolve off, which is not the default.
   const [doNotAutoResolve, setDoNotAutoResolve] = useState(false)
+  const [blockGamesPlusFromCatalog, setBlockGamesPlusFromCatalog] = useState(true)
 
   useEffect(() => {
     window.electronAPI.getConfig().then((config) => {
       setShowResolveWindow(config?.Resolve?.showWindow === true)
       setDoNotAutoResolve(config?.Resolve?.manualResolve === true)
+      setBlockGamesPlusFromCatalog(config?.Catalog?.blockGamesPlusFromCatalog !== false)
     })
   }, [])
 
@@ -49,6 +51,21 @@ const Accounts = () => {
   const handleManualResolveToggle = (checked) => {
     setDoNotAutoResolve(checked)
     saveResolve({ manualResolve: checked })
+  }
+
+  const saveCatalogGuard = (checked) => {
+    // Re-read before writing: a stale snapshot would roll back other settings.
+    window.electronAPI.getConfig().then((config) => {
+      window.electronAPI.saveSettings({
+        ...config,
+        Catalog: { ...(config?.Catalog || {}), blockGamesPlusFromCatalog: checked },
+      })
+    })
+  }
+
+  const handleCatalogGuardToggle = (checked) => {
+    setBlockGamesPlusFromCatalog(checked)
+    saveCatalogGuard(checked)
   }
 
   const loadAccounts = useCallback(async () => {
@@ -148,6 +165,17 @@ const Accounts = () => {
                   {account ? account.username : site.enabled ? site.hint : null}
                 </div>
               </div>
+
+              {site.id === 'lewdcorner' && (
+                <label className="flex items-center gap-2 self-start sm:self-auto text-xs">
+                  <input
+                    type="checkbox"
+                    checked={blockGamesPlusFromCatalog}
+                    onChange={(e) => handleCatalogGuardToggle(e.target.checked)}
+                  />
+                  <span>Block Games+ titles from catalog</span>
+                </label>
+              )}
 
               {site.enabled && (account ? (
                 <button

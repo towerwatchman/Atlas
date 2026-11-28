@@ -49,6 +49,27 @@ test('an installed title can reach the downloads modal through the caret', () =>
   expect(onOpenUpdate).toHaveBeenCalledTimes(1)
 })
 
+test('a games+ title with no other source sends INSTALL to manual import', () => {
+  const onToggleLocalImport = vi.fn()
+  const onOpenUpdate = vi.fn()
+  renderBar({
+    canLaunch: false,
+    canInstallFromDetail: true,
+    canManageLocalTitle: false,
+    canManageWishlist: true,
+    onOpenUpdate,
+    onToggleLocalImport,
+    manualInstallOnly: true,
+  })
+
+  expect(screen.getByText('INSTALL')).toBeTruthy()
+  fireEvent.click(screen.getByText('INSTALL'))
+  expect(onToggleLocalImport).toHaveBeenCalledTimes(1)
+  expect(onOpenUpdate).not.toHaveBeenCalled()
+  openCaret()
+  expect(screen.queryByText('Download Version')).toBeNull()
+})
+
 test('Manual Install is still offered alongside it', () => {
   const onToggleLocalImport = vi.fn()
   renderBar({ onOpenUpdate: () => {}, onToggleLocalImport })

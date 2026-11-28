@@ -27,6 +27,7 @@ const ensureScheme = (value) => {
 // real mapping elsewhere, but it's included here so the details page can link
 // to the store page too.
 const LINK_DEFS = {
+  f95_id: { label: 'F95Zone', url: (v) => /^https?:\/\//i.test(String(v)) ? ensureScheme(v) : `https://f95zone.to/threads/${v}/` },
   steam_appid: { label: 'Steam', url: (v) => `https://store.steampowered.com/app/${v}` },
   steam_id: { label: 'Steam', url: (v) => `https://store.steampowered.com/app/${v}` },
   gog_id: { label: 'GOG', url: (v) => `https://www.gog.com/game/${v}` },
@@ -40,11 +41,10 @@ const LINK_DEFS = {
   itch_url: { label: 'itch.io', url: (v) => ensureScheme(v) },
   itch: { label: 'itch.io', url: (v) => ensureScheme(v) },
   discord: { label: 'Discord', url: (v) => ensureScheme(v) || `https://discord.gg/${v}` },
-  website: { label: 'Website', url: (v) => ensureScheme(v) },
-  url: { label: 'Website', url: (v) => ensureScheme(v) },
 }
 
 const ICONS = {
+  f95_id: 'fas fa-link',
   steam_appid: 'fab fa-steam',
   steam_id: 'fab fa-steam',
   gog_id: 'fab fa-gg',
@@ -58,8 +58,6 @@ const ICONS = {
   itch_url: 'fab fa-itch-io',
   itch: 'fab fa-itch-io',
   discord: 'fab fa-discord',
-  website: 'fas fa-globe',
-  url: 'fas fa-globe',
 }
 
 // Sources whose icon is a bundled image asset rather than a Font Awesome glyph.
@@ -146,6 +144,8 @@ export const buildExternalLinks = (rawExternalIds) => {
     const value = String(rawValue ?? '').trim()
     if (!value) return
     const lower = key.toLowerCase()
+    // Website is the action button's field, not a row in the links list.
+    if (lower === 'website' || lower === 'url') return
     const def = LINK_DEFS[lower]
     const url = def ? def.url(value) : ensureScheme(value)
     // De-dupe by resolved url so the array form and any scalar form of the same

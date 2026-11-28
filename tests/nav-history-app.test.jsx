@@ -78,9 +78,19 @@ describe('view history wired into App', () => {
     has(body, 'collectionId: identity.collectionId ?? activeFilters.collectionIds?.[0] ?? null')
   })
 
+  it('rehydrates a detail snapshot using the local record id for catalog rows', () => {
+    const body = bodyOf(readApp(), 'const applySnapshot = useCallback(')
+    has(body, "snapshot.view === 'detail'")
+    has(body, 'getLocalRecordIdForCatalogRow(restored)')
+    has(body, 'const recordIdToLoad = localRecordId || restored?.record_id')
+    has(body, 'window.electronAPI.getGame(recordIdToLoad)')
+    has(body, 'setSelectedGame(')
+  })
+
   it('restores page and filter identity, leaving scroll state alone', () => {
     const body = bodyOf(readApp(), 'const applySnapshot = useCallback(')
-    has(body, 'setSelectedGame(snapshot.game')
+    has(body, 'const restored = snapshot.game ?? null')
+    has(body, 'setSelectedGame(restored)')
     has(body, 'setSelectedGame(null)')
     has(body, "setLibraryMode('catalog')")
     has(body, "setLibraryView('collections')")

@@ -3,11 +3,15 @@ import SafeImage from '../../ui/SafeImage.jsx'
 import SourceIcon from '../../ui/SourceIcon.jsx'
 import { SHOW_LOCATION_BADGES } from '../../../assets/icons/sourceIcons'
 import PreviewLightbox from '../page/PreviewLightbox.jsx'
+import { gamesPlusShieldSrc, isGamesPlusGame, isLcPreviewUrl } from '../../../utils/gamesPlus.js'
 
 // Mirrors CUSTOM_IMAGE_EXTENSIONS in electron/ipc/media.js. Duplicated across
 // the process boundary on purpose: this one gives immediate feedback on a
 // drop, the main-process one is the check that actually protects the library.
 const IMAGE_EXTENSIONS = /\.(webp|png|jpe?g|gif|bmp|avif|jfif)$/i
+
+const gamesPlusBanner = (game, bannerUrl) =>
+  isGamesPlusGame(game) && isLcPreviewUrl(bannerUrl) ? gamesPlusShieldSrc : bannerUrl
 
 export default function MediaTab({
   game, bannerUrl, bannerMediaStatus,
@@ -18,6 +22,9 @@ export default function MediaTab({
   onSaveSortOrder, onResetSortOrder,
   onMediaChanged,
 }) {
+  const hideBannerDownload = isGamesPlusGame(game) && isLcPreviewUrl(bannerUrl)
+  const displayBannerUrl = gamesPlusBanner(game, bannerUrl)
+  const displayBannerStatus = hideBannerDownload ? 'Title contains text-only metadata' : bannerMediaStatus
   const [lightboxIndex, setLightboxIndex] = useState(null)
   const [previewOrder, setPreviewOrder] = useState(validPreviewUrls || [])
   const [dragIndex, setDragIndex] = useState(null)
@@ -241,18 +248,20 @@ export default function MediaTab({
 
       <div className="flex flex-col shrink-0 h-[320px]">
         <label>Banner Image</label>
-        <p className="text-xs opacity-60 mb-1">{bannerMediaStatus}</p>
-        {bannerUrl ? (
+        <p className="text-xs opacity-60 mb-1">{displayBannerStatus}</p>
+        {displayBannerUrl ? (
           <div className="flex flex-col flex-grow min-h-0">
             <SafeImage
-              src={bannerUrl}
+              src={displayBannerUrl}
               alt="Banner"
               className="w-full flex-1 min-h-0 object-contain rounded"
               fallbackLabel="Banner unavailable"
-              onError={() => console.error('Failed to load banner:', bannerUrl)}
+              onError={() => console.error('Failed to load banner:', displayBannerUrl)}
             />
             <div className="flex space-x-2 mt-2 shrink-0">
-              <button onClick={onDownloadBanner} className="px-4 py-1 bg-button hover:bg-buttonHover rounded">Download Banner</button>
+              {!hideBannerDownload && (
+                <button onClick={onDownloadBanner} className="px-4 py-1 bg-button hover:bg-buttonHover rounded">Download Banner</button>
+              )}
               <button onClick={onSelectCustomBanner} className="px-4 py-1 bg-button hover:bg-buttonHover rounded">Select Custom Banner</button>
               <button onClick={onDeleteBanner} className="px-4 py-1 bg-danger text-white rounded hover:bg-dangerHover">Delete Downloaded Banner</button>
             </div>

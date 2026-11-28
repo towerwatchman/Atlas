@@ -371,7 +371,33 @@ const App = () => {
   const applySnapshot = useCallback((snapshot) => {
     if (!snapshot) return
     if (snapshot.view === 'detail') {
-      setSelectedGame(snapshot.game ?? null)
+      const restored = snapshot.game ?? null
+      setSelectedGame(restored)
+      // A reload restores the thin snapshot saved when the row was clicked.
+      // Re-read the full record so its installed versions and flags come back.
+      const localRecordId = restored?.isMetadataOnly
+        ? getLocalRecordIdForCatalogRow(restored)
+        : null
+      const recordIdToLoad = localRecordId || restored?.record_id
+      if (recordIdToLoad) {
+        window.electronAPI.getGame(recordIdToLoad)
+          .then((updated) => {
+            const normalized = normalizeGameForRenderer(updated)
+            if (normalized) {
+              setSelectedGame(localRecordId
+                ? {
+                    ...normalized,
+                    isWishlisted: restored.isWishlisted === true,
+                    atlas_id: normalized.atlas_id ?? restored.atlas_id,
+                    f95_id: normalized.f95_id ?? restored.f95_id,
+                    lc_id: normalized.lc_id ?? restored.lc_id,
+                    steam_id: normalized.steam_id ?? restored.steam_id,
+                  }
+                : (withWishlistStates([normalized], wishlistIdentityKeys)[0] || normalized))
+            }
+          })
+          .catch((error) => console.error('Failed to refresh restored detail:', error))
+      }
       return
     }
     setSelectedGame(null)
@@ -412,7 +438,7 @@ const App = () => {
         handleFilterChange({ collectionIds: snapshot.collectionId ? [snapshot.collectionId] : [] })
       }
     }
-  }, [handleFilterChange])
+  }, [handleFilterChange, wishlistIdentityKeys])
 
   const handleGoBack = useCallback(() => {
     const result = goBack(viewHistory)
