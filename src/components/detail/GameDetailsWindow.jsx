@@ -14,6 +14,13 @@ import { formatVersionDate } from '../../utils/formatVersionDate.js'
 import { formatReleaseDate } from './page/gameDetailUtils.js'
 import { toMediaSrc } from '../../utils/mediaSrc.js'
 
+const DETAILS_TABS = ['Record', 'Versions', 'Media', 'Mappings']
+
+export const resolveDetailsTab = (search) => {
+  const requested = new URLSearchParams(search).get('tab')
+  return DETAILS_TABS.includes(requested) ? requested : 'Record'
+}
+
 const isRemoteMediaUrl = (url) => /^https?:\/\//i.test(String(url || ''))
 const firstMediaUrl = (value) => Array.isArray(value) ? value[0] || '' : value || ''
 const formatBytes = (bytes) => {
@@ -196,7 +203,7 @@ const GameDetailWindow = () => {
   const [validPreviewUrls, setValidPreviewUrls] = useState([])
   const [importProgress, setImportProgress] = useState({ text: '', progress: 0, total: 0 })
   const [isMaximized, setIsMaximized] = useState(false)
-  const [activeTab, setActiveTab] = useState('Record')
+  const [activeTab, setActiveTab] = useState(() => resolveDetailsTab(window.location.search))
   const [searchResults, setSearchResults] = useState([])
   const [showModal, setShowModal] = useState(false)
   const [addVersionDraft, setAddVersionDraft] = useState(null)
@@ -341,7 +348,12 @@ const GameDetailWindow = () => {
       }
     }
     window.electronAPI.onGameDetailsImportProgress(handleImportProgress)
-    return () => window.electronAPI.removeGameDetailsImportProgressListener(handleImportProgress)
+    const handleTabSelect = (event, tab) => setActiveTab(resolveDetailsTab(`?tab=${tab}`))
+    window.electronAPI.onGameDetailsSelectTab(handleTabSelect)
+    return () => {
+      window.electronAPI.removeGameDetailsImportProgressListener(handleImportProgress)
+      window.electronAPI.removeGameDetailsSelectTabListener(handleTabSelect)
+    }
   }, [])
 
   useEffect(() => {

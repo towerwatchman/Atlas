@@ -209,8 +209,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openGameFolder: (data) => ipcRenderer.invoke("open-game-folder", data),
   openGameImageFolder: (recordId) =>
     ipcRenderer.invoke("open-game-image-folder", recordId),
-  openGameProperties: (recordId) =>
-    ipcRenderer.invoke("open-game-properties", recordId),
+  openGameProperties: (recordId, tab) =>
+    ipcRenderer.invoke("open-game-properties", recordId, tab),
   setGameFavorite: (recordId, isFavorite) =>
     ipcRenderer.invoke("set-game-favorite", { recordId, isFavorite }),
   setGamePlaystate: (recordId, playstate) =>
@@ -676,6 +676,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
   removeGameDetailsImportProgressListener: (callback) => {
     console.log("Removing game-details-import-progress listener");
     ipcRenderer.removeListener("game-details-import-progress", callback);
+  },
+  onGameDetailsSelectTab: (callback) => {
+    ipcRenderer.on("game-details-select-tab", callback);
+  },
+  removeGameDetailsSelectTabListener: (callback) => {
+    ipcRenderer.removeListener("game-details-select-tab", callback);
   },
   startSteamScan: (params) => ipcRenderer.invoke("start-steam-scan", params),
   selectSteamDirectory: () => {

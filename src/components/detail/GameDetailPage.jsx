@@ -821,9 +821,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (result?.success === false) setFolderError(result.error || 'The folder could not be opened.')
   }
 
-  const openProperties = async () => {
+  const openProperties = async (tab) => {
     if (!canManageLocalTitle) return
-    await window.electronAPI.openGameProperties(game.record_id)
+    await window.electronAPI.openGameProperties(game.record_id, tab)
   }
   const gamesPlus = isGamesPlusGame(game)
   const manualInstallOnly = gamesPlus && !hasNonLcSource(game)
@@ -1335,7 +1335,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         isRefreshingMedia={isRefreshingMedia}
         canManageLocalTitle={canManageLocalTitle}
         onLaunch={launchSelectedGame}
-        onOpenProperties={openProperties}
+        onOpenProperties={() => openProperties()}
         onToggleWishlist={toggleWishlist}
         onToggleFavorite={toggleFavorite}
         onRefreshMedia={refreshMetadataAndImages}
@@ -1598,7 +1598,20 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             previews: (
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <h2 className="text-lg font-semibold">Previews</h2>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <h2 className="text-lg font-semibold">Previews</h2>
+                    {canManageLocalTitle && (
+                      <button
+                        type="button"
+                        onClick={() => openProperties('Media')}
+                        aria-label="Edit previews"
+                        title="Edit previews"
+                        className="text-muted hover:text-accent"
+                      >
+                        <i className="fas fa-pen text-xs" aria-hidden="true"></i>
+                      </button>
+                    )}
+                  </div>
                   <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>{imagePreviews.length} available</span>
                 </div>
                 {imagePreviews.length > 0 ? (

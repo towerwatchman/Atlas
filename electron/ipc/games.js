@@ -799,8 +799,8 @@ function registerGamesHandlers(ctx) {
     }
   })
 
-  ipcMain.handle('open-game-properties', async (event, recordId) => {
-    createGameDetailsWindow(recordId)
+  ipcMain.handle('open-game-properties', async (event, recordId, tab) => {
+    createGameDetailsWindow(recordId, tab)
     return { success: true }
   })
 

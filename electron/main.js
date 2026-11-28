@@ -1709,11 +1709,20 @@ function createImporterWindow(source = 'atlas') {
   importerWindow.on('closed', () => { importerWindow = null })
 }
 
-function createGameDetailsWindow(recordId) {
+function createGameDetailsWindow(recordId, tab) {
   const existingWindow = BrowserWindow.getAllWindows().find((win) => (
     !win.isDestroyed() && gameDetailsRecordMap.get(win.webContents.id) === recordId
   ))
   if (existingWindow) {
+    if (tab) {
+      const selectTab = () => existingWindow.webContents.send('game-details-select-tab', tab)
+      // A window still loading has not registered its IPC listener yet.
+      if (existingWindow.webContents.isLoading()) {
+        existingWindow.webContents.once('did-finish-load', selectTab)
+      } else {
+        selectTab()
+      }
+    }
     focusWindow(existingWindow)
     return
   }
@@ -1735,10 +1744,16 @@ function createGameDetailsWindow(recordId) {
   const win = new BrowserWindow(windowState.options)
   registerWindowBoundsPersistence('gameDetails', win, windowState)
   gameDetailsRecordMap.set(win.webContents.id, recordId)
+  const tabQuery = tab ? `?tab=${encodeURIComponent(tab)}` : ''
   if (VITE_DEV_SERVER_URL) {
-    win.loadURL(VITE_DEV_SERVER_URL + '/gamedetails.html')
+    win.loadURL(VITE_DEV_SERVER_URL + '/gamedetails.html' + tabQuery)
   } else {
-    win.loadFile(path.join(__dirname, '../dist/renderer/gamedetails.html'))
+    win.loadFile(path.join(__dirname, '../dist/renderer/gamedetails.html'), { query: tab ? { tab } : undefined })
+  }
+  if (tab) {
+    // The URL seeds the tab; this also covers a renderer that misses the query.
+    win.webContents.once('did-finish-load', () =>
+      win.webContents.send('game-details-select-tab', tab))
   }
   if (appConfig?.Interface?.showDebugConsole) {
     win.webContents.openDevTools()
