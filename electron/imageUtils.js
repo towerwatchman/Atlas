@@ -21,6 +21,17 @@ function withAuthCookie(url, headers) {
   return headers
 }
 
+function withMediaAuthHeaders(url, headers) {
+  const withCookie = withAuthCookie(url, headers)
+  try {
+    const referer = accountStore.refererForUrl(url)
+    if (referer) return { ...withCookie, Referer: referer }
+  } catch (err) {
+    /* no account / store not ready — send without referer */
+  }
+  return withCookie
+}
+
 
 const ANIMATED_IMAGE_EXTENSIONS = new Set([".gif", ".webp"]);
 
@@ -902,6 +913,7 @@ async function downloadImages(
 
 module.exports = {
   downloadImages,
+  withMediaAuthHeaders,
   buildBannerBaseName,
   buildPreviewBaseName,
   buildMediaAssetBaseName,

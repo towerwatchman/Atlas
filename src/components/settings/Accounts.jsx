@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import SteamConnect from './SteamConnect.jsx'
 import DownloadAccounts from './DownloadAccounts.jsx'
 
@@ -21,11 +22,13 @@ const Accounts = () => {
   // Named for the checkbox, not the setting: the box is ticked only when the
   // user has turned auto-resolve off, which is not the default.
   const [doNotAutoResolve, setDoNotAutoResolve] = useState(false)
+  const [blockGamesPlusFromCatalog, setBlockGamesPlusFromCatalog] = useState(true)
 
   useEffect(() => {
     window.electronAPI.getConfig().then((config) => {
       setShowResolveWindow(config?.Resolve?.showWindow === true)
       setDoNotAutoResolve(config?.Resolve?.manualResolve === true)
+      setBlockGamesPlusFromCatalog(config?.Catalog?.blockGamesPlusFromCatalog !== false)
     })
   }, [])
 
@@ -48,6 +51,21 @@ const Accounts = () => {
   const handleManualResolveToggle = (checked) => {
     setDoNotAutoResolve(checked)
     saveResolve({ manualResolve: checked })
+  }
+
+  const saveCatalogGuard = (checked) => {
+    // Re-read before writing: a stale snapshot would roll back other settings.
+    window.electronAPI.getConfig().then((config) => {
+      window.electronAPI.saveSettings({
+        ...config,
+        Catalog: { ...(config?.Catalog || {}), blockGamesPlusFromCatalog: checked },
+      })
+    })
+  }
+
+  const handleCatalogGuardToggle = (checked) => {
+    setBlockGamesPlusFromCatalog(checked)
+    saveCatalogGuard(checked)
   }
 
   const loadAccounts = useCallback(async () => {
@@ -148,6 +166,17 @@ const Accounts = () => {
                 </div>
               </div>
 
+              {site.id === 'lewdcorner' && (
+                <label className="flex items-center gap-2 self-start sm:self-auto text-xs">
+                  <input
+                    type="checkbox"
+                    checked={blockGamesPlusFromCatalog}
+                    onChange={(e) => handleCatalogGuardToggle(e.target.checked)}
+                  />
+                  <span>Block Games+ titles from catalog</span>
+                </label>
+              )}
+
               {site.enabled && (account ? (
                 <button
                   onClick={() => handleRemove(site.id)}
@@ -241,6 +270,8 @@ const AddAccountModal = ({ sites, initialSite = null, onClose, onSaved }) => {
   const [verified, setVerified] = useState(false)
   const [verify, setVerify] = useState({ status: 'idle', message: '' })
   const [saving, setSaving] = useState(false)
+
+  useEscapeKey(onClose)
 
   const busy = verify.status === 'verifying' || saving
   const canVerify = site && username.trim() && password && !busy

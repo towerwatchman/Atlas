@@ -81,3 +81,32 @@ test('ticking it saves Resolve.manualResolve: true without losing showWindow', a
   expect(saved?.Resolve.manualResolve).toBe(true)
   expect(saved?.Resolve.showWindow).toBe(true)
 })
+
+test('the catalog guard checkbox sits in the LewdCorner card', async () => {
+  await renderSettled(<Accounts />)
+  const checkbox = screen.getByLabelText('Block Games+ titles from catalog')
+  const lcCard = screen.getByText('LewdCorner')
+  const steamHeading = screen.getByText('Steam library')
+  expect(lcCard.compareDocumentPosition(checkbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(checkbox.compareDocumentPosition(steamHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+test('the catalog guard is checked on a fresh config', async () => {
+  await renderSettled(<Accounts />)
+  expect(screen.getByLabelText('Block Games+ titles from catalog').checked).toBe(true)
+})
+
+test('the catalog guard is unchecked when stored off', async () => {
+  storedConfig = { Resolve: { showWindow: true }, Catalog: { blockGamesPlusFromCatalog: false } }
+  await renderSettled(<Accounts />)
+  expect(screen.getByLabelText('Block Games+ titles from catalog').checked).toBe(false)
+})
+
+test('toggling the catalog guard saves it without losing Resolve values', async () => {
+  await renderSettled(<Accounts />)
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText('Block Games+ titles from catalog'))
+  })
+  expect(saved?.Catalog.blockGamesPlusFromCatalog).toBe(false)
+  expect(saved?.Resolve.showWindow).toBe(true)
+})

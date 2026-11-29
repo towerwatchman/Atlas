@@ -1,5 +1,6 @@
 import useImageFallback from '../../../hooks/useImageFallback.js'
 import SafeImage from '../../ui/SafeImage.jsx'
+import { gamesPlusShieldSrc, isGamesPlusGame, isLcPreviewUrl } from '../../../utils/gamesPlus.js'
 
 export default function HeroBanner({ game, heroOverride = null, logoOverride = null, bannerRef, bannerDimsRef, bannerMask, onLoad, onBack, showBack = true }) {
   const isCatalogEntry = game.isCatalogEntry === true
@@ -12,7 +13,14 @@ export default function HeroBanner({ game, heroOverride = null, logoOverride = n
   // heroOverride (the selected Steam version's appid hero) takes priority and is
   // tried first; useImageFallback falls through to the normal chain if it fails.
   const baseChain = game.hero_candidates || [game.hero_url, game.banner_url]
-  const heroChain = heroOverride ? [heroOverride, ...baseChain] : baseChain
+  // A games+ title keeps art from other sources but never paints LewdCorner art
+  // as its hero. The bundled shield is the last resort.
+  const gamesPlus = isGamesPlusGame(game)
+  const heroChain = [
+    ...(heroOverride ? [heroOverride] : []),
+    ...(gamesPlus ? baseChain.filter((candidate) => !isLcPreviewUrl(candidate)) : baseChain),
+    ...(gamesPlus ? [gamesPlusShieldSrc] : []),
+  ]
   const baseLogoChain = game.logo_candidates || (game.logo_url ? [game.logo_url] : [])
   const logoChain = logoOverride ? [logoOverride, ...baseLogoChain] : baseLogoChain
 

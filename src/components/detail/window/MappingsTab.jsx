@@ -3,6 +3,7 @@ import atlasLogo from '../../../assets/images/atlas_logo_full.svg'
 import GogIcon from '../../ui/GogIcon.jsx'
 import { parseExternalIds, buildExternalLinks } from '../externalLinks.js'
 import { getMappedSteamAppId, getMappedGogId } from '../page/gameDetailUtils.js'
+import { hasNonLcSource, isGamesPlusGame, isLcPreviewUrl } from '../../../utils/gamesPlus.js'
 
 const normalizeF95DisplayId = (value) => {
   const normalized = String(value ?? '').trim()
@@ -13,7 +14,7 @@ const normalizeF95DisplayId = (value) => {
   return threadMatch ? threadMatch[1] : normalized
 }
 
-export default function MappingsTab({ game, onAddMapping }) {
+export default function MappingsTab({ game, onAddMapping, onEditExternalLinks }) {
   const externalIds = parseExternalIds(game.external_ids)
   // Manual (user-set) source ids override/supplement the derived ones. Stored
   // as a JSON blob on the game (see set-manual-mappings / getGame).
@@ -55,9 +56,15 @@ export default function MappingsTab({ game, onAddMapping }) {
   // Steam is the only external source that carries a real id, so it is shown in
   // the mappings table alongside Atlas/F95. Everything else in external_ids is a
   // plain link (patreon, twitter, itch, …).
-  const otherLinks = buildExternalLinks(externalIds).filter(
-    (link) => !['steam_appid', 'steam_id', 'gog_id', 'gog_appid', 'lc_id', 'lewdcorner_id'].includes(link.key.toLowerCase()),
-  )
+  const isIdLink = (link) => ['f95_id', 'steam_appid', 'steam_id', 'gog_id', 'gog_appid', 'lc_id', 'lewdcorner_id'].includes(link.key.toLowerCase())
+  // Games+ titles hide LewdCorner links but keep links from other sources.
+  const gamesPlus = isGamesPlusGame(game)
+  const linkByKey = new Map()
+  for (const link of buildExternalLinks(externalIds)) {
+    if (!gamesPlus || !isLcPreviewUrl(link.url)) linkByKey.set(link.key, link)
+  }
+  for (const link of buildExternalLinks(manualIds)) linkByKey.set(link.key, link)
+  const otherLinks = [...linkByKey.values()].filter((link) => !isIdLink(link))
 
   const hasAnyMapping = f95DisplayId || game.atlas_id || steamAppIds.length > 0 || gogId || lewdCornerId
 
@@ -67,6 +74,9 @@ export default function MappingsTab({ game, onAddMapping }) {
         <div className="flex justify-end">
           <button onClick={onAddMapping} className="px-4 py-1 bg-button hover:bg-buttonHover rounded">
             Add Mapping
+          </button>
+          <button onClick={onEditExternalLinks} className="px-4 py-1 bg-button hover:bg-buttonHover rounded">
+            Edit External Links
           </button>
         </div>
         <table className="w-full border-collapse">

@@ -23,13 +23,16 @@ import {
   LAUNCH_STATE, filterOutBanner, formatPlaytime,
   sortVersionsDesc, getInstalledVersions, getDefaultVersion, isVideoUrl, formatReleaseDate,
   isSteamGame, getMappedSteamAppId, isGogGame, getMappedGogId, resolveDeveloper, formatLanguages, getCategoryIcon, splitCsv,
-  seasonLogoOverride,
+  seasonLogoOverride, dedupePreviewsForDisplay,
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
+import { parseExternalIds } from './externalLinks.js'
+import { hasNonLcSource, isGamesPlusGame, isLcPreviewUrl } from '../../utils/gamesPlus.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
 import GogIcon from '../ui/GogIcon.jsx'
 import ExternalLinksSection from './ExternalLinksSection.jsx'
+import ExternalLinksEditor from './ExternalLinksEditor.jsx'
 import PlaystatePicker from '../ui/PlaystatePicker.jsx'
 import { effectiveTitlePlaystate } from '../../utils/playstates.js'
 import { toMediaSrc } from '../../utils/mediaSrc.js'
@@ -164,6 +167,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const [selectedVersion, setSelectedVersion] = useState(null)
   const [isRefreshingMedia, setIsRefreshingMedia] = useState(false)
   const [refreshModalOpen, setRefreshModalOpen] = useState(false)
+  const [externalLinksModalOpen, setExternalLinksModalOpen] = useState(false)
   // Which sources the user has enabled in Settings > Metadata. Null until the
   // config has been read, which is NOT the same as 'none': null means "do not
   // know yet" and resolveInstallSources reads it as "all", so the picker never
@@ -320,7 +324,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             gog_id: game.gog_id || game.gog_appid,
           })
           const safeUrls = Array.isArray(urls) ? urls : []
+          // The catalog row carries raw LewdCorner URLs. With the query gated,
+          // the fallback must not inject those same URLs back into the strip.
           const snapshotPreviews = splitPreviewUrls(game.preview_urls || game.previewUrls)
+            .filter((url) => !isGamesPlusGame(game) || !isLcPreviewUrl(url))
           // Season trailers first, then the browse query result (which already
           // includes the season's screens), then the snapshot fallback.
           const merged = [...new Set([...trailerUrls, ...safeUrls, ...(safeUrls.length === 0 && trailerUrls.length === 0 ? snapshotPreviews : [])])]
@@ -328,30 +335,24 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           setPreviews(filterOutBanner(merged, game.banner_url))
           return
         }
-        const selectedSteamAppId = (selectedVersion && selectedVersion.source === 'steam')
-          ? (selectedVersion.source_app_id ?? selectedVersion.sourceAppId ?? null)
-          : null
-        // Fetch the selected season's media BEFORE reading: getPreviews only
-        // returns season rows already in the local DB, and only the imported
-        // appid's media is fetched at import time. The backend merges and
-        // dedupes, so there is no manual concat here — just the trailer
-        // thumbnails for the Videos section.
-        if (selectedSteamAppId) {
-          try {
-            const media = await window.electronAPI.ensureSteamBrowseMedia?.(selectedSteamAppId)
-            if ((media?.trailers || []).length > 0) {
-              setMovieThumbs((prev) => {
-                const next = { ...prev }
-                for (const t of media.trailers) if (t?.url && t?.thumbnail) next[t.url] = t.thumbnail
-                return next
-              })
-            }
-          } catch (mediaErr) {
-            console.warn('Failed to load selected steam version media:', mediaErr?.message)
+        // Posters are fetched by record so every linked season's trailer gets
+        // one, independent of the selected version's appid.
+        try {
+          const pairs = await window.electronAPI.getSteamMovieThumbnails?.(game.record_id, null) || []
+          if (pairs.length > 0) {
+            setMovieThumbs((prev) => {
+              const next = { ...prev }
+              for (const p of pairs) if (p?.url && p?.thumbnail) next[p.url] = p.thumbnail
+              return next
+            })
           }
+        } catch (mediaErr) {
+          console.warn('Failed to load record trailers:', mediaErr?.message)
         }
-        const urls = await window.electronAPI.getPreviews(game.record_id, selectedSteamAppId)
-        const localPreviews = Array.isArray(urls) ? urls : []
+        const urls = await window.electronAPI.getPreviews(game.record_id)
+        const localPreviews = Array.isArray(urls)
+          ? urls.filter((url) => !isGamesPlusGame(game) || !isLcPreviewUrl(url))
+          : []
         setPreviews(filterOutBanner(localPreviews, game.banner_url))
       } catch (err) {
         console.error('Failed to load previews:', err)
@@ -380,14 +381,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     }
     ;(async () => {
       try {
-        const selectedSteamAppId = (selectedVersion && selectedVersion.source === 'steam')
-          ? (selectedVersion.source_app_id ?? selectedVersion.sourceAppId ?? null)
-          : null
-        const pairs = await window.electronAPI.getSteamMovieThumbnails?.(game.record_id, selectedSteamAppId)
+        const pairs = await window.electronAPI.getSteamMovieThumbnails?.(game.record_id, null)
         if (cancelled || !Array.isArray(pairs) || pairs.length === 0) return
-        // Merge, don't replace: loadPreviews may have already populated thumbs
-        // for the selected Steam version via ensureSteamBrowseMedia (these two
-        // effects run in parallel). Replacing here would race/wipe those.
+        // Merge, don't replace: loadPreviews fetches the same record-wide
+        // thumbnails in parallel, so replacing here would wipe its entries.
         setMovieThumbs((prev) => {
           const next = { ...prev }
           for (const p of pairs) if (p?.url && p?.thumbnail) next[p.url] = p.thumbnail
@@ -669,28 +666,9 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
   const latestVersion = game.latestVersion || game.latest_version || ''
   const versionOptions = sortVersionsDesc(game.versions || [])
 
-  // Split previews into videos (trailers) and images, keeping each item's index
-  // in the original `previews` array so the lightbox (which indexes into that
-  // array) opens the right item from either section. Also dedupe by content key
-  // (Steam embeds a content hash in the filename) so the same image at different
-  // ?t= timestamps / CDN hosts isn't shown twice, even before a DB refresh
-  // cleans the stored dupes.
-  const previewContentKey = (url) => {
-    const s = String(url || '')
-    const p = s.split(/[?#]/)[0]
-    const hexes = p.match(/[0-9a-f]{16,}/gi)
-    if (hexes && hexes.length > 0) return hexes.sort((a, b) => b.length - a.length)[0].toLowerCase()
-    return p.split('/').filter(Boolean).slice(-2).join('/').toLowerCase()
-  }
-  const seenPreviewKeys = new Set()
-  const dedupedPreviews = previews
-    .map((url, index) => ({ url, index }))
-    .filter((p) => {
-      const k = previewContentKey(p.url)
-      if (seenPreviewKeys.has(k)) return false
-      seenPreviewKeys.add(k)
-      return true
-    })
+  // Keep each item's index in the original `previews` array so the lightbox
+  // (which indexes into that array) opens the right item from either section.
+  const dedupedPreviews = dedupePreviewsForDisplay(previews)
   const videoPreviews = dedupedPreviews.filter((p) => isVideoUrl(p.url))
   const imagePreviews = dedupedPreviews
     .filter((p) => !isVideoUrl(p.url))
@@ -843,11 +821,20 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (result?.success === false) setFolderError(result.error || 'The folder could not be opened.')
   }
 
-  const openProperties = async () => {
+  const openProperties = async (tab) => {
     if (!canManageLocalTitle) return
-    await window.electronAPI.openGameProperties(game.record_id)
+    await window.electronAPI.openGameProperties(game.record_id, tab)
   }
-  const openWebsite = async () => { if (game.siteUrl) await window.electronAPI.openExternalUrl(game.siteUrl) }
+  const gamesPlus = isGamesPlusGame(game)
+  const manualInstallOnly = gamesPlus && !hasNonLcSource(game)
+  const manualWebsite = parseExternalIds(game.manual_external_ids).website
+  const websiteUrl = manualWebsite || game.siteUrl
+  const hideWebsite = gamesPlus && !manualWebsite
+    && (!hasNonLcSource(game) || isLcPreviewUrl(game.siteUrl))
+  const openWebsite = async () => {
+    if (!websiteUrl || hideWebsite) return
+    await window.electronAPI.openExternalUrl(websiteUrl)
+  }
   const openGog = gogId
     ? async () => {
         const url = gogStoreUrl(game, gogId)
@@ -1330,6 +1317,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         latestVersion={latestVersion}
         canLaunch={canLaunch}
         canInstallFromDetail={canInstallFromDetail}
+        manualInstallOnly={manualInstallOnly}
         onSteamInstall={steamInstall}
         onGogInstall={gogInstall}
         installSources={installSources}
@@ -1347,7 +1335,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         isRefreshingMedia={isRefreshingMedia}
         canManageLocalTitle={canManageLocalTitle}
         onLaunch={launchSelectedGame}
-        onOpenProperties={openProperties}
+        onOpenProperties={() => openProperties()}
         onToggleWishlist={toggleWishlist}
         onToggleFavorite={toggleFavorite}
         onRefreshMedia={refreshMetadataAndImages}
@@ -1379,7 +1367,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {game.siteUrl && (
+              {websiteUrl && !hideWebsite && (
                 <button
                   onClick={openWebsite}
                   disabled={localImportBusy || catalogImportBusy}
@@ -1610,7 +1598,20 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             previews: (
               <section className="border border-border bg-secondary" style={{ padding: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <h2 className="text-lg font-semibold">Previews</h2>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <h2 className="text-lg font-semibold">Previews</h2>
+                    {canManageLocalTitle && (
+                      <button
+                        type="button"
+                        onClick={() => openProperties('Media')}
+                        aria-label="Edit previews"
+                        title="Edit previews"
+                        className="text-muted hover:text-accent"
+                      >
+                        <i className="fas fa-pen text-xs" aria-hidden="true"></i>
+                      </button>
+                    )}
+                  </div>
                   <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>{imagePreviews.length} available</span>
                 </div>
                 {imagePreviews.length > 0 ? (
@@ -1778,7 +1779,10 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
                 </div>
               </section>
             ),
-            links: <ExternalLinksSection groups={externalLinkGroups} />,
+            links: <ExternalLinksSection
+              groups={externalLinkGroups}
+              onEditLinks={game.isCatalogEntry === true ? undefined : () => setExternalLinksModalOpen(true)}
+            />,
             // Editable here as well as in the properties window. When an
             // override exists the editor is the source of truth; otherwise it
             // seeds from the catalog list, which is also what detailTags shows
@@ -1852,6 +1856,13 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         busy={isRefreshingMedia}
         onConfirm={doRefreshMedia}
         onClose={() => { if (!isRefreshingMedia) setRefreshModalOpen(false) }}
+      />
+
+      <ExternalLinksEditor
+        open={externalLinksModalOpen}
+        recordId={game.record_id}
+        onClose={() => setExternalLinksModalOpen(false)}
+        onSaved={() => onRefresh?.(game.record_id)}
       />
 
       {/* Only ever opened by ActionBar's 'picker' route, which needs two or

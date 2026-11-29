@@ -1,12 +1,12 @@
 'use strict'
 
-const { ipcMain, BrowserWindow, dialog, session, app } = require('electron')
+const { ipcMain, BrowserWindow, dialog, session, app, clipboard } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const axios = require('axios')
 const {
-  downloadImages, buildBannerBaseName,
+  downloadImages, withMediaAuthHeaders, buildBannerBaseName,
 } = require('../imageUtils')
 const { orderPreviewsBySource } = require('../db/mediaSources')
 const { getSteamIDbyRecord } = require('../db/steam')
@@ -449,7 +449,11 @@ module.exports = function registerMediaHandlers(ctx) {
         await fetchAndStoreSteamData(null, steamId, ctx.appConfig?.Metadata?.steamAssetSourceOrder)
       }
       const rawPreviewUrls = await getRemotePreviewUrls(recordId, { sourceOrder })
-      const screenUrls = rawPreviewUrls.map((url) => ({ url, source: inferMediaSource(url) }))
+      // downloadImages treats these URLs as images when downloadVideos is false,
+      // so trailer bytes would be handed to sharp as a corrupt image.
+      const screenUrls = rawPreviewUrls
+        .filter((url) => !isVideoUrl(url))
+        .map((url) => ({ url, source: inferMediaSource(url) }))
       const downloadResult = await downloadImages(
         recordId, atlasId,
         (current, totalImages) => {
@@ -1029,14 +1033,14 @@ module.exports = function registerMediaHandlers(ctx) {
       await run(
         `UPDATE preview_sort SET position = -1
          WHERE record_id = ? AND identifier IN (
-           SELECT REPLACE(path, '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+           SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
          )`,
         [recordId, recordId],
       )
       await run(
         `DELETE FROM preview_sort
          WHERE record_id = ? AND identifier NOT IN (
-           SELECT REPLACE(path, '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
+           SELECT REPLACE(COALESCE(remote_url, path), '\\', '/') FROM previews WHERE record_id = ? AND is_custom = 1
          )`,
         [recordId, recordId],
       )
@@ -1213,7 +1217,18 @@ module.exports = function registerMediaHandlers(ctx) {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         throw new Error('Only http and https URLs are supported')
       }
-      const ext = safeImageExtension(path.extname(parsed.pathname))
+      // LewdCorner attachment URLs hide the image type behind a numeric id.
+      let finalSegment = ''
+      let decoded = true
+      try {
+        finalSegment = decodeURIComponent(parsed.pathname.replace(/\/+$/, '').split('/').pop() || '')
+      } catch {
+        decoded = false
+      }
+      const typeMatch = finalSegment.match(/[-_.](webp|png|jpe?g|gif|bmp|avif|jfif)(?:\.\d+)?$/i)
+      const ext = typeMatch
+        ? safeImageExtension(`.${typeMatch[1].toLowerCase()}`)
+        : decoded ? safeImageExtension(path.extname(parsed.pathname)) : null
       if (!ext) {
         throw new Error(`That URL does not point at an image. Supported: ${CUSTOM_IMAGE_EXTENSION_LIST}`)
       }
@@ -1233,9 +1248,9 @@ module.exports = function registerMediaHandlers(ctx) {
         // A preview is an image. Without a cap a mistyped URL pointing at a
         // disk image would fill the drive.
         maxContentLength: CUSTOM_PREVIEW_MAX_BYTES,
-        headers: {
+        headers: withMediaAuthHeaders(url, {
           'User-Agent': 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)',
-        },
+        }),
       })
 
       const totalLength = Number(response.headers?.['content-length']) || 0
@@ -1270,7 +1285,9 @@ module.exports = function registerMediaHandlers(ctx) {
 
       // relPath computed above (with collision-checked unique id)
       await updatePreviews(recordId, relPath, url, true)
-      await insertPreviewSortRow(recordId, relPath, -1)
+      // A URL custom preview is displayed with its remote URL as the stable
+      // identifier, so its sort row must use that key too.
+      await insertPreviewSortRow(recordId, url, -1)
       const absolutePath = normalizePath(path.join(getAssetBasePath(), relPath))
       const displayUrl = `atlas-media://local/${encodeURIComponent(absolutePath)}`
       emitPreviewProgress(event, id, downloaded, totalLength, true, displayUrl)
@@ -1289,6 +1306,46 @@ module.exports = function registerMediaHandlers(ctx) {
     }
   })
 
+  // Paste has no file picker, so the PNG bytes come straight from Electron and
+  // are written like a local file import.
+  ipcMain.handle('paste-image-from-clipboard', async (event, { recordId, id } = {}) => {
+    if (!recordId || !id) {
+      return { success: false, error: 'Invalid request' }
+    }
+    try {
+      const image = clipboard.readImage()
+      if (!image || image.isEmpty()) {
+        return { success: false, error: 'No image on clipboard' }
+      }
+      const pngBuffer = image.toPNG()
+      if (!pngBuffer || pngBuffer.length === 0) {
+        return { success: false, error: 'Clipboard image is empty' }
+      }
+      if (pngBuffer.length > CUSTOM_PREVIEW_MAX_BYTES) {
+        return { success: false, error: 'That image is too large (limit 64 MB)' }
+      }
+      const imageDir = path.join(dataDir, 'images', String(recordId))
+      await fs.promises.mkdir(imageDir, { recursive: true })
+      let fileName
+      let relPath
+      do {
+        fileName = `preview_custom_${randomBase36Suffix(6)}.png`
+        relPath = path.join('data', 'images', String(recordId), fileName)
+      } while (await previewIdentifierExists(recordId, relPath))
+      await fs.promises.writeFile(path.join(imageDir, fileName), pngBuffer)
+      await updatePreviews(recordId, relPath, null, true)
+      await insertPreviewSortRow(recordId, relPath, -1)
+      const absolutePath = normalizePath(path.join(getAssetBasePath(), relPath))
+      const displayUrl = `atlas-media://local/${encodeURIComponent(absolutePath)}`
+      emitPreviewProgress(event, id, pngBuffer.length, pngBuffer.length, true, displayUrl)
+      BrowserWindow.getAllWindows().forEach((win) => { if (!win.isDestroyed()) win.webContents.send('game-updated', recordId) })
+      return { id, url: displayUrl }
+    } catch (err) {
+      emitPreviewProgress(event, id, 0, 0, true, null, err.message)
+      return { success: false, error: err.message }
+    }
+  })
+
   // Downloads an image from a URL and converts it into the custom banner
   // sizes, emitting progress so the caller can update the Media tab UI.
   ipcMain.handle('convert-and-save-banner-from-url', async (event, { recordId, id, url }) => {
@@ -1299,9 +1356,9 @@ module.exports = function registerMediaHandlers(ctx) {
       const response = await axios.get(url, {
         responseType: 'arraybuffer',
         maxRedirects: 5,
-        headers: {
+        headers: withMediaAuthHeaders(url, {
           'User-Agent': 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)',
-        },
+        }),
       })
       const totalLength = Number(response.headers?.['content-length']) || response.data?.length || 0
       emitPreviewProgress(event, id, totalLength, totalLength, false)

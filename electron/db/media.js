@@ -9,8 +9,14 @@ const dbModule = require('./index')
 const getDb = () => dbModule.db
 const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
+const { isGamesPlusTitle, isGamesPlusTitleByRecord } = require('./lewdcorner')
 const { deletePathWithElevationFallback } = require('../deleteUtils')
 const { normalizeSourceOrder, parseExternalIds, resolveSteamAppId, sourceFromRemoteUrl, previewTwinKey } = require('./mediaSources')
+
+// One detector for both the source column and the URL, so a catalog row that
+// points at LewdCorner art cannot slip through under another source label.
+const isLcMedia = (source, url) =>
+  source === 'lewdcorner' || sourceFromRemoteUrl(url) === 'lewdcorner'
 
 function normalizeVersionName(value, fallback = "Unknown") {
   const normalized = String(value ?? "").trim();
@@ -444,9 +450,13 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
           return;
         }
 
+        // Block LewdCorner media for games+ titles. A failed tier lookup must
+        // not unlock it.
+        const lcGamesPlus = await isGamesPlusTitleByRecord(recordId).catch(() => true);
         const entries = [];
         const add = (source, assetType, url, preferredFilename, targetKind = "asset") => {
           const value = String(url || "").trim();
+          if (lcGamesPlus && isLcMedia(source, value)) return;
           if (!isRemoteHttpUrl(value)) return;
           if (!includeVideos && isVideo(value)) return;
           entries.push({ source, assetType, url: value, preferredFilename, targetKind });
@@ -544,7 +554,8 @@ const upsertMediaAsset = ({ recordId, source, assetType, path: assetPath, origin
   });
 };
 
-const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrder } = {}) => {
+const getBrowsePreviewUrls = async ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrder } = {}) => {
+  const lcGamesPlus = lcId != null && await isGamesPlusTitle(lcId).catch(() => true)
   return new Promise((resolve, reject) => {
     const atlasParam = atlasId || null;
     const f95Param = f95Id || null;
@@ -612,6 +623,7 @@ const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrde
         const addUrl = (source, value) => {
           const url = String(value || "").trim();
           if (!url) return;
+          if (lcGamesPlus && isLcMedia(source, url)) return;
           if (!isRemoteHttpUrl(url)) {
             invalidCount++;
             return;
@@ -628,7 +640,9 @@ const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrde
         const gogRows = (rows || []).filter((row) => row.source === "gog_screens");
 
         f95Rows.forEach((row) => addUrl("f95", row.url_blob));
-        lewdCornerRows.forEach((row) => parsePreviewList(row.url_blob).forEach((url) => addUrl("lewdcorner", url)));
+        if (!lcGamesPlus) {
+          lewdCornerRows.forEach((row) => parsePreviewList(row.url_blob).forEach((url) => addUrl("lewdcorner", url)));
+        }
         atlasRows.forEach((row) => addUrl("atlas", row.url_blob));
         steamRows.forEach((row) => addUrl("steam", row.url_blob));
         gogRows.forEach((row) => addUrl("gog", row.url_blob));
@@ -650,7 +664,9 @@ const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrde
             }
 
             parsePreviewList(row?.screens).forEach((url) => addUrl("f95", url));
-            parsePreviewList(row?.lewdcorner_screens).forEach((url) => addUrl("lewdcorner", url));
+            if (!lcGamesPlus) {
+              parsePreviewList(row?.lewdcorner_screens).forEach((url) => addUrl("lewdcorner", url));
+            }
             parsePreviewList(row?.previews).forEach((url) => addUrl("atlas", url));
 
             console.log(
@@ -702,7 +718,8 @@ const getSteamBrowseMediaForAppId = (appId) => {
   });
 };
 
-const getRemotePreviewUrls = (recordId, options = {}) => {
+const getRemotePreviewUrls = async (recordId, options = {}) => {
+  const lcGamesPlus = await isGamesPlusTitleByRecord(recordId).catch(() => true)
   return new Promise((resolve, reject) => {
     // When sourceAppId is provided (the appid of the currently-selected Steam
     // version), Steam-sourced media is restricted to THAT appid so the hero,
@@ -727,6 +744,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
            OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_movies.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_movies.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_movies.steam_id || '"%'
+           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_movies.steam_id || '"%'
            -- Seasons fetched on demand have atlas_id NULL and may be missing
            -- from external_ids, so link them through their version rows instead.
            OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
@@ -759,6 +777,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
            OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_screens.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_screens.steam_id || '"%'
            OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_screens.steam_id || '"%'
+           OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_screens.steam_id || '"%'
            -- Same version-row linkage as above.
            OR steam_screens.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
         UNION
@@ -802,6 +821,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
           steamRef: row.steam_ref != null ? String(row.steam_ref) : null,
         }))
         .filter((row) => row.url)
+        .filter((row) => !lcGamesPlus || !isLcMedia(row.source, row.url))
         // When a specific Steam appid is selected, drop Steam media that belongs
         // to a different appid. Non-Steam rows (steamRef null) always pass.
         .filter((row) => !sourceAppId || row.steamRef == null || row.steamRef === sourceAppId);
@@ -831,8 +851,13 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
               url: String(entry.url || "").trim(),
               source: entry.source,
             }))
-            .filter((entry) => entry.url);
-          resolve(selectPreviewUrlsBySource([...previewEntries, ...legacyEntries], options.sourceOrder));
+            .filter((entry) => entry.url && (!lcGamesPlus || !isLcMedia(entry.source, entry.url)));
+          // Videos bypass source priority so a trailer-only source cannot hide
+          // screenshots from lower-priority sources.
+          const trailerUrls = new Set(previewEntries.filter((entry) => isPreviewVideo(entry.url)).map((entry) => entry.url));
+          const screenshots = [...previewEntries, ...legacyEntries].filter((entry) => !isPreviewVideo(entry.url));
+          const chosen = selectPreviewUrlsBySource(screenshots, options.sourceOrder);
+          resolve([...trailerUrls, ...chosen]);
         },
       );
     });
@@ -1069,7 +1094,8 @@ const getBanners = (recordId, appPath, isDev) => {
   });
 };
 
-const getRemoteBannerUrl = (recordId, options = {}) => {
+const getRemoteBannerUrl = async (recordId, options = {}) => {
+  const lcGamesPlus = await isGamesPlusTitleByRecord(recordId).catch(() => true)
   return new Promise((resolve, reject) => {
     getDb().get(
       `SELECT
@@ -1106,7 +1132,9 @@ const getRemoteBannerUrl = (recordId, options = {}) => {
           atlas: [row?.atlas_banner_wide, row?.atlas_banner],
         };
         for (const source of normalizeSourceOrder(options.sourceOrder)) {
-          const url = (bySource[source] || []).find(isRemoteHttpUrl);
+          const url = (bySource[source] || [])
+            .filter((candidate) => !lcGamesPlus || !isLcMedia(source, candidate))
+            .find(isRemoteHttpUrl);
           if (url) {
             resolve(url);
             return;
@@ -1404,7 +1432,7 @@ const deleteCustomPreviews = (recordId, appPath, isDev) => {
 
       const customRows = await new Promise((res, rej) => {
         getDb().all(
-          `SELECT path, is_custom FROM previews WHERE record_id = ? AND is_custom = 1`,
+          `SELECT path, COALESCE(remote_url, path) AS identifier, is_custom FROM previews WHERE record_id = ? AND is_custom = 1`,
           [recordId],
           (err, rows) => (err ? rej(err) : res(rows || [])),
         );
@@ -1440,7 +1468,9 @@ const deleteCustomPreviews = (recordId, appPath, isDev) => {
       }
 
       // Normalize paths to match the forward-slash identifiers in preview_sort.
-      const identifiers = customRows.map((r) => normalizePath(r.path)).filter(Boolean);
+      const identifiers = customRows
+        .map((r) => normalizePath(r.identifier || r.path))
+        .filter(Boolean);
       if (identifiers.length > 0) {
         await new Promise((res, rej) => {
           const placeholders = identifiers.map(() => "?").join(",");
@@ -1560,6 +1590,8 @@ const getSteamMovieThumbnails = (recordId, sourceAppId = null) => {
          OR atlas_data.external_ids LIKE '%"steam_appid": "' || steam_movies.steam_id || '"%'
          OR atlas_data.external_ids LIKE '%"steam_id":"' || steam_movies.steam_id || '"%'
          OR atlas_data.external_ids LIKE '%"steam_id": "' || steam_movies.steam_id || '"%'
+         OR atlas_data.external_ids LIKE '%"steam_appids"%"' || steam_movies.steam_id || '"%'
+         OR steam_movies.steam_id IN (SELECT v.source_app_id FROM versions v WHERE v.record_id = games.record_id AND v.source = 'steam')
     `;
     getDb().all(query, [recordId], (err, rows) => {
       if (err) {

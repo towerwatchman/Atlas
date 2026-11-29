@@ -3,6 +3,7 @@ import useImageFallback from '../../hooks/useImageFallback.js'
 import { getGameTitle } from '../../utils/gameDisplay.js'
 import BannerLayoutRenderer from './bannerLayout/BannerLayoutRenderer.jsx'
 import { useBannerTemplate } from '../../theme/BannerTemplateProvider.jsx'
+import { gamesPlusShieldSrc, isGamesPlusGame, isLcPreviewUrl } from '../../utils/gamesPlus.js'
 
 const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null }) => {
   // Resolved once per window by BannerTemplateProvider (see src/theme/
@@ -13,7 +14,16 @@ const GameBanner = ({ game, onSelect, onContextMenu, onOpenUpdate = null }) => {
   // on a 250-item Browse page.
   const selectedTemplate = useBannerTemplate()
 
-  const bannerChain = game.banner_candidates || (game.banner_url ? [game.banner_url] : [])
+  const candidates = game.banner_candidates || (game.banner_url ? [game.banner_url] : [])
+  const isGamesPlus = isGamesPlusGame(game)
+  const bannerChain = isGamesPlus
+    ? [
+        ...(Array.isArray(candidates) ? candidates : []).filter(
+          (candidate) => !isLcPreviewUrl(candidate),
+        ),
+        gamesPlusShieldSrc,
+      ]
+    : candidates
   const { src: resolvedBannerUrl } = useImageFallback(bannerChain)
   const resolvedGame =
     resolvedBannerUrl === game.banner_url

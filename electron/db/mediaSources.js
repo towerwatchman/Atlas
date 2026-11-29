@@ -388,8 +388,11 @@ const orderPreviewsBySource = (urls, rawOrder) => {
   const asUrl = (entry) =>
     typeof entry === 'string' ? entry : (entry && entry.url) || ''
   const rankOf = (entry) => {
-    const src = detectPreviewSource(asUrl(entry))
+    const url = asUrl(entry)
+    const src = detectPreviewSource(url)
     if (src === null) return null
+    // Videos lead regardless of the source priority ordering.
+    if (/\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(url || ''))) return -1
     const idx = order.indexOf(src)
     return idx === -1 ? order.length : idx
   }

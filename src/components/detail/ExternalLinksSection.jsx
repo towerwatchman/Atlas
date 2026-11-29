@@ -106,11 +106,24 @@ const LinkGroup = ({ group }) => {
   )
 }
 
-const ExternalLinksSection = ({ groups = [] }) => {
-  if (groups.length === 0) return null
+const ExternalLinksSection = ({ groups = [], onEditLinks }) => {
+  if (groups.length === 0 && !onEditLinks) return null
   return (
     <section className="bg-secondary border border-border p-2">
-      <h2 className="text-lg font-semibold mb-3">External Links</h2>
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-lg font-semibold">External Links</h2>
+        {onEditLinks ? (
+          <button
+            type="button"
+            aria-label="Edit external links"
+            title="Edit external links"
+            onClick={onEditLinks}
+            className="px-2 py-1 hover:bg-buttonHover rounded"
+          >
+            <i className="fas fa-pen" aria-hidden="true"></i>
+          </button>
+        ) : null}
+      </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {groups.map((group) => <LinkGroup key={rowKey(group)} group={group} />)}
       </div>
