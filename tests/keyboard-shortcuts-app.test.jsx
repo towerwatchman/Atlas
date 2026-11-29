@@ -57,7 +57,7 @@ describe('global shortcut handler wired into App', () => {
       'openViewCollections', 'openViewDownloads', 'navigateBack', 'navigateForward',
       'focusSearch', 'toggleFilterSidebar', 'toggleGameList', 'wishlistCurrentGame',
       'blacklistCurrentGame', 'installCurrentGame', 'openImporter',
-      'importManually', 'quit', 'openSettings',
+      'importManually', 'quit', 'openSettings', 'pasteImage',
     ]
     const caseIds = [...body.matchAll(/case '([^']+)':/g)].map((match) => match[1])
     expect(caseIds).toEqual(expectedIds)
@@ -128,6 +128,7 @@ describe('global shortcut handler wired into App', () => {
     has(body, 'shortcutIndex[combo]')
     has(body, 'if (!actionId) return')
     has(body, 'event.preventDefault()')
+    has(body, "if (actionId !== 'pasteImage') event.preventDefault()")
     has(body, 'runShortcut(actionId)')
   })
 

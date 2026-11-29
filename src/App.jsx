@@ -2286,6 +2286,8 @@ const App = () => {
       case 'importManually': window.electronAPI.openImporter?.('manual'); break
       case 'quit': window.electronAPI.quitApp?.(); break
       case 'openSettings': window.electronAPI.openSettings?.(); break
+      // The detail window handles this; here the key must stay a normal paste.
+      case 'pasteImage': break
       default: break
     }
   }, [
@@ -2305,7 +2307,7 @@ const App = () => {
       if (!combo) return
       const actionId = shortcutIndex[combo]
       if (!actionId) return
-      event.preventDefault()
+      if (actionId !== 'pasteImage') event.preventDefault()
       runShortcut(actionId)
     }
     window.addEventListener('keydown', handleShortcutKeyDown)

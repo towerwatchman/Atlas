@@ -294,6 +294,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     console.log("Invoking addCustomPreviewFromUrl for recordId:", recordId, "url:", url);
     return ipcRenderer.invoke("add-custom-preview-from-url", { recordId, id, url });
   },
+  pasteImageFromClipboard: (recordId, id) => ipcRenderer.invoke("paste-image-from-clipboard", { recordId, id }),
   onCustomMediaProgress: (callback) => {
     ipcRenderer.on("custom-media-progress", (event, data) => callback(data));
   },

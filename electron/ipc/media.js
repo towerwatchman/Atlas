@@ -1,6 +1,6 @@
 'use strict'
 
-const { ipcMain, BrowserWindow, dialog, session, app } = require('electron')
+const { ipcMain, BrowserWindow, dialog, session, app, clipboard } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
@@ -1303,6 +1303,46 @@ module.exports = function registerMediaHandlers(ctx) {
       }
       emitPreviewProgress(event, id, 0, 0, true, null, err.message)
       throw err
+    }
+  })
+
+  // Paste has no file picker, so the PNG bytes come straight from Electron and
+  // are written like a local file import.
+  ipcMain.handle('paste-image-from-clipboard', async (event, { recordId, id } = {}) => {
+    if (!recordId || !id) {
+      return { success: false, error: 'Invalid request' }
+    }
+    try {
+      const image = clipboard.readImage()
+      if (!image || image.isEmpty()) {
+        return { success: false, error: 'No image on clipboard' }
+      }
+      const pngBuffer = image.toPNG()
+      if (!pngBuffer || pngBuffer.length === 0) {
+        return { success: false, error: 'Clipboard image is empty' }
+      }
+      if (pngBuffer.length > CUSTOM_PREVIEW_MAX_BYTES) {
+        return { success: false, error: 'That image is too large (limit 64 MB)' }
+      }
+      const imageDir = path.join(dataDir, 'images', String(recordId))
+      await fs.promises.mkdir(imageDir, { recursive: true })
+      let fileName
+      let relPath
+      do {
+        fileName = `preview_custom_${randomBase36Suffix(6)}.png`
+        relPath = path.join('data', 'images', String(recordId), fileName)
+      } while (await previewIdentifierExists(recordId, relPath))
+      await fs.promises.writeFile(path.join(imageDir, fileName), pngBuffer)
+      await updatePreviews(recordId, relPath, null, true)
+      await insertPreviewSortRow(recordId, relPath, -1)
+      const absolutePath = normalizePath(path.join(getAssetBasePath(), relPath))
+      const displayUrl = `atlas-media://local/${encodeURIComponent(absolutePath)}`
+      emitPreviewProgress(event, id, pngBuffer.length, pngBuffer.length, true, displayUrl)
+      BrowserWindow.getAllWindows().forEach((win) => { if (!win.isDestroyed()) win.webContents.send('game-updated', recordId) })
+      return { id, url: displayUrl }
+    } catch (err) {
+      emitPreviewProgress(event, id, 0, 0, true, null, err.message)
+      return { success: false, error: err.message }
     }
   })
 

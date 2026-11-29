@@ -45,6 +45,7 @@ describe('keyboardShortcuts action list', () => {
       ['wishlistCurrentGame', 'Game'],
       ['blacklistCurrentGame', 'Game'],
       ['installCurrentGame', 'Game'],
+      ['pasteImage', 'Game'],
       ['openImporter', 'Tools'],
       ['importManually', 'Tools'],
       ['quit', 'Tools'],
@@ -92,6 +93,7 @@ describe('keyboardShortcuts action list', () => {
       toggleGameList: ['G'],
       'openSettingsPage:Shortcuts': ['Ctrl+K'],
       quit: ['Ctrl+Q'],
+      pasteImage: ['Ctrl+V'],
     })
     const defaults = Object.values(DEFAULT_SHORTCUT_BINDINGS).flat()
     expect(new Set(defaults).size).toBe(defaults.length)
@@ -123,7 +125,7 @@ describe('settings page actions', () => {
     })))
     expect(bindings['openSettingsPage:Interface']).toEqual(['Ctrl+9'])
     expect(bindings['openSettingsPage:Platforms']).toEqual(['Ctrl+8'])
-    expect(SHORTCUT_ACTIONS).toHaveLength(18)
+    expect(SHORTCUT_ACTIONS).toHaveLength(19)
   })
 })
 
@@ -289,6 +291,7 @@ describe('config encode and decode', () => {
       toggleGameList: ['G'],
       'openSettingsPage:Shortcuts': ['Ctrl+K'],
       quit: ['Ctrl+Q'],
+      pasteImage: ['Ctrl+V'],
     })
   })
 

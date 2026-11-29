@@ -25,9 +25,16 @@ const baseProps = {
   onMediaChanged: noop,
 }
 
+const defaultBindings = () => ({
+  Shortcuts: { bindings: JSON.stringify({ pasteImage: ['Ctrl+V'] }) },
+})
+
 const api = {
   onCustomMediaProgress: noop,
   removeCustomMediaProgressListener: noop,
+  getConfig: vi.fn(async () => defaultBindings()),
+  onShortcutsChanged: vi.fn(() => noop),
+  pasteImageFromClipboard: vi.fn(async () => ({})),
   addCustomPreviewFromUrl: vi.fn(async () => ({ url: 'https://x.test/saved.jpg' })),
   convertAndSaveBannerFromUrl: vi.fn(async () => ({ url: 'https://x.test/banner.jpg' })),
 }
@@ -41,6 +48,9 @@ afterAll(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  api.getConfig.mockImplementation(async () => defaultBindings())
+  api.onShortcutsChanged.mockImplementation(() => noop)
+  api.pasteImageFromClipboard.mockImplementation(async () => ({}))
   api.addCustomPreviewFromUrl.mockImplementation(async () => ({ url: 'https://x.test/saved.jpg' }))
   api.convertAndSaveBannerFromUrl.mockImplementation(async () => ({ url: 'https://x.test/banner.jpg' }))
 })
@@ -53,6 +63,20 @@ describe('MediaTab upload sidebar', () => {
     expect(source).not.toMatch(/fab-morph|cardOpen|fixed bottom/)
     render(<MediaTab {...baseProps} />)
     expect(screen.getByText('Paste URLs')).toBeTruthy()
+  })
+
+  it('names drag, paste and browse in the upload zone', () => {
+    const { container } = render(<MediaTab {...baseProps} />)
+    expect(container.textContent).toContain('Drag & Drop images, Paste from Clipboard')
+    expect(container.textContent).toContain('or Browse')
+    expect(screen.getByText('Browse').className).toContain('underline')
+  })
+
+  it('uses one format label for previews and banners', () => {
+    render(<MediaTab {...baseProps} />)
+    expect(screen.getByText('PNG, JPG, WebP, GIF, BMP, AVIF')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Banner', exact: true }))
+    expect(screen.getByText('PNG, JPG, WebP, GIF, BMP, AVIF')).toBeTruthy()
   })
 
   it('keeps the paste box visible and clears it after Add Links', async () => {
@@ -240,5 +264,79 @@ describe('MediaTab upload sidebar', () => {
     expect(api.convertAndSaveBannerFromUrl.mock.calls[0][2]).toBe('https://a.test/first.jpg')
     expect(api.addCustomPreviewFromUrl).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox').value).toBe('')
+  })
+
+  it('pastes a clipboard image on the bound shortcut and logs the activity', async () => {
+    render(<MediaTab {...baseProps} />)
+    fireEvent.keyDown(document, { key: 'v', ctrlKey: true })
+
+    await waitFor(() => expect(api.pasteImageFromClipboard).toHaveBeenCalledTimes(1))
+    expect(api.pasteImageFromClipboard).toHaveBeenCalledWith(1, expect.any(String))
+    expect(screen.getByText('Clipboard image')).toBeTruthy()
+  })
+
+  it('leaves the clipboard shortcut to a focused textarea', () => {
+    render(<MediaTab {...baseProps} />)
+    const box = screen.getByRole('textbox')
+    box.focus()
+    fireEvent.keyDown(box, { key: 'v', ctrlKey: true })
+
+    expect(api.pasteImageFromClipboard).not.toHaveBeenCalled()
+  })
+
+  it('ignores an unbound combo', () => {
+    render(<MediaTab {...baseProps} />)
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true })
+
+    expect(api.pasteImageFromClipboard).not.toHaveBeenCalled()
+  })
+
+  it('marks the clipboard row as error when the paste invoke rejects', async () => {
+    api.pasteImageFromClipboard.mockImplementationOnce(() => Promise.reject(new Error('no image')))
+    render(<MediaTab {...baseProps} />)
+    fireEvent.keyDown(document, { key: 'v', ctrlKey: true })
+
+    await waitFor(() => expect(screen.getByText('Error')).toBeTruthy())
+    expect(screen.getByText('no image')).toBeTruthy()
+  })
+
+  it('refreshes the preview grid after a successful clipboard paste', async () => {
+    const onMediaChanged = vi.fn()
+    render(<MediaTab {...baseProps} onMediaChanged={onMediaChanged} />)
+    fireEvent.keyDown(document, { key: 'v', ctrlKey: true })
+
+    await waitFor(() => expect(onMediaChanged).toHaveBeenCalledTimes(1))
+  })
+
+  it('uses a rebound shortcut from the broadcast bindings', async () => {
+    let emitShortcuts = noop
+    api.onShortcutsChanged.mockImplementationOnce((handler) => { emitShortcuts = handler; return noop })
+    render(<MediaTab {...baseProps} />)
+    act(() => emitShortcuts({ Shortcuts: { bindings: JSON.stringify({ pasteImage: ['Ctrl+Shift+V'] }) } }))
+
+    fireEvent.keyDown(document, { key: 'v', ctrlKey: true })
+    await act(async () => {})
+    expect(api.pasteImageFromClipboard).not.toHaveBeenCalled()
+    fireEvent.keyDown(document, { key: 'v', ctrlKey: true, shiftKey: true })
+    await waitFor(() => expect(api.pasteImageFromClipboard).toHaveBeenCalledTimes(1))
+  })
+
+  it('fills the progress bar when a zero-total upload finishes', () => {
+    let emit = noop
+    api.onCustomMediaProgress = (handler) => { emit = handler }
+    const { container } = render(<MediaTab {...baseProps} />)
+    act(() => emit({ id: 'p1', url: 'https://a.test/one.jpg', progress: 0, total: 0 }))
+    act(() => emit({ id: 'p1', url: 'https://a.test/one.jpg', progress: 2, total: 2, done: true }))
+
+    expect(container.querySelector('.bg-progressForeground').style.width).toBe('100%')
+  })
+
+  it('marks the clipboard row as error when the IPC returns a failure', async () => {
+    api.pasteImageFromClipboard.mockImplementationOnce(async () => ({ success: false, error: 'No image on clipboard' }))
+    render(<MediaTab {...baseProps} />)
+    fireEvent.keyDown(document, { key: 'v', ctrlKey: true })
+
+    await waitFor(() => expect(screen.getByText('Error')).toBeTruthy())
+    expect(screen.getByText('No image on clipboard')).toBeTruthy()
   })
 })

@@ -49,6 +49,7 @@ export const SHORTCUT_ACTIONS = [
   { id: 'wishlistCurrentGame', label: 'Wishlist current game', category: 'Game', requiresModifier: true },
   { id: 'blacklistCurrentGame', label: 'Blacklist current game', category: 'Game', requiresModifier: true },
   { id: 'installCurrentGame', label: 'Install current game', category: 'Game' },
+  { id: 'pasteImage', label: 'Paste image from clipboard', category: 'Game' },
   { id: 'openImporter', label: 'Open importer', category: 'Tools' },
   { id: 'importManually', label: 'Import manually', category: 'Tools' },
   { id: 'quit', label: 'Quit', category: 'Tools' },
@@ -89,6 +90,7 @@ export const DEFAULT_SHORTCUT_BINDINGS = {
   toggleGameList: ['G'],
   'openSettingsPage:Shortcuts': ['Ctrl+K'],
   quit: ['Ctrl+Q'],
+  pasteImage: ['Ctrl+V'],
 }
 
 export function comboFromEvent(event) {

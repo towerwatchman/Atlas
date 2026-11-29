@@ -4,11 +4,13 @@ import SourceIcon from '../../ui/SourceIcon.jsx'
 import { SHOW_LOCATION_BADGES } from '../../../assets/icons/sourceIcons'
 import PreviewLightbox from '../page/PreviewLightbox.jsx'
 import { gamesPlusShieldSrc, isGamesPlusGame, isLcPreviewUrl } from '../../../utils/gamesPlus.js'
+import { comboFromEvent, readBindings, buildShortcutIndex } from '../../../lib/keyboardShortcuts.js'
 
 // Mirrors CUSTOM_IMAGE_EXTENSIONS in electron/ipc/media.js. Duplicated across
 // the process boundary on purpose: this one gives immediate feedback on a
 // drop, the main-process one is the check that actually protects the library.
 const IMAGE_EXTENSIONS = /\.(webp|png|jpe?g|gif|bmp|avif|jfif)$/i
+const IMAGE_FORMAT_LABEL = 'PNG, JPG, WebP, GIF, BMP, AVIF'
 
 const gamesPlusBanner = (game, bannerUrl) =>
   isGamesPlusGame(game) && isLcPreviewUrl(bannerUrl) ? gamesPlusShieldSrc : bannerUrl
@@ -42,10 +44,68 @@ export default function MediaTab({
   const urlBoxRef = useRef(null)
   const activityRef = useRef(null)
   const dismissedIds = useRef(new Set())
+  // A ref keeps the keydown listener stable while Settings can rebind at any time.
+  const shortcutIndexRef = useRef(buildShortcutIndex(readBindings(null)))
 
   useEffect(() => {
     setPreviewOrder(validPreviewUrls || [])
   }, [validPreviewUrls])
+
+  useEffect(() => {
+    let active = true
+    let broadcastSeen = false
+    const applyBindings = (bindings) => {
+      if (active) shortcutIndexRef.current = buildShortcutIndex(readBindings(bindings))
+    }
+    const api = window.electronAPI
+    if (typeof api?.getConfig === 'function') {
+      api.getConfig().then((bindings) => {
+        if (active && !broadcastSeen) applyBindings(bindings)
+      }).catch(() => {})
+    }
+    const unsubscribe = typeof api?.onShortcutsChanged === 'function'
+      ? api.onShortcutsChanged((bindings) => {
+        broadcastSeen = true
+        applyBindings(bindings)
+      })
+      : null
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [])
+
+  const isTextInputTarget = (node) => {
+    if (!node) return false
+    const tag = node.tagName?.toLowerCase()
+    return tag === 'input' || tag === 'textarea' || tag === 'select' || node.isContentEditable
+  }
+
+  // App.jsx leaves pasteImage to the detail window, so the shortcut lands here.
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.defaultPrevented || event.repeat || isTextInputTarget(event.target)) return
+      const combo = comboFromEvent(event)
+      if (!combo || shortcutIndexRef.current[combo] !== 'pasteImage') return
+      event.preventDefault()
+      const id = crypto.randomUUID()
+      setUploads((prev) => [...prev, { id, name: 'Clipboard image', progress: 0, total: 0, status: 'uploading' }])
+      Promise.resolve()
+        .then(() => window.electronAPI.pasteImageFromClipboard?.(game.record_id, id))
+        .then((result) => {
+          if (result?.success === false) {
+            setUploads((prev) => prev.map((u) => u.id === id ? { ...u, status: 'error', error: result.error } : u))
+          } else {
+            onMediaChanged?.()
+          }
+        })
+        .catch((err) => {
+          setUploads((prev) => prev.map((u) => u.id === id ? { ...u, status: 'error', error: err?.message } : u))
+        })
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [game.record_id])
 
   useEffect(() => {
     const box = urlBoxRef.current
@@ -69,7 +129,7 @@ export default function MediaTab({
       return prev.map((u) => {
         if (u.id !== data.id) return u
         if (data.error) return { ...u, status: 'error', error: data.error }
-        if (data.done) return { ...u, progress: data.total || u.total, status: 'done', url: data.url }
+        if (data.done) return { ...u, progress: data.total || u.total, total: data.total || u.total, status: 'done', url: data.url }
         return { ...u, progress: data.progress, total: data.total }
       })
     })
@@ -458,13 +518,11 @@ export default function MediaTab({
         className="flex flex-col items-center justify-center gap-1 p-4 border-2 border-dashed border-border rounded-lg cursor-pointer hover:border-muted transition-colors"
       >
         <i className="fas fa-cloud-upload-alt text-lg text-muted"></i>
+        <span className="text-xs text-text text-center">Drag &amp; Drop images, Paste from Clipboard</span>
         <span className="text-xs text-text text-center">
-          Drag here to upload or{' '}
-          <span className="text-accent underline underline-offset-2">browse</span>{' '}
+          or <span className="text-accent underline underline-offset-2">Browse</span>
         </span>
-        <span className="text-[10px] text-muted">
-          {target === 'preview' ? 'Images, GIFs, WebP, MP4' : 'Banner image'}
-        </span>
+        <span className="text-[10px] text-muted">{IMAGE_FORMAT_LABEL}</span>
       </div>
 
       {dropError && (
