@@ -2328,6 +2328,7 @@ app.whenReady().then(async () => {
   // hook) come up, then refresh any expired sessions in the background.
   try {
     accountStore.init(dataDir, appConfig?.LewdCorner)
+    accountStore.setGamesPlusEnabled(appConfig?.LewdCorner?.showGamesPlus)
     // Tier check chains off cookie refresh so it reads the updated cookies
     // (re-login resets the tier to null). A fresh cached tier is skipped
     // inside verifyLcTier (lcTierRecheckDays); re-linking forces a fresh scrape.
@@ -2390,7 +2391,9 @@ app.whenReady().then(async () => {
   Object.defineProperty(ctx, 'importerWindow', { get: () => importerWindow })
   Object.defineProperty(ctx, 'appConfig', {
     get: () => appConfig,
-    set: (v) => { appConfig = v },
+    // save-settings assigns through here, so the games+ preference that the
+    // Browse SQL and the link gate read follows every save, not just startup.
+    set: (v) => { appConfig = v; accountStore.setGamesPlusEnabled(v?.LewdCorner?.showGamesPlus) },
   })
   // ipc/extension.js has always called ctx.getConfig() and ctx.saveSettings(),
   // but neither was ever on ctx -- so save-extension-settings threw and the
@@ -2400,6 +2403,7 @@ app.whenReady().then(async () => {
   Object.defineProperty(ctx, 'saveSettings', {
     value: (newConfig) => {
       appConfig = newConfig
+      accountStore.setGamesPlusEnabled(appConfig?.LewdCorner?.showGamesPlus)
       writeConfigSafely()
       return appConfig
     },

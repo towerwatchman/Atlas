@@ -10,6 +10,7 @@ const getDb = () => dbModule.db
 const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
 const { deletePathWithElevationFallback } = require('../deleteUtils')
+const { isLcMediaUrl, shouldWithholdLcMediaForLcId, shouldWithholdLcMediaForRecord } = require('./gamesPlusGate')
 const { normalizeSourceOrder, parseExternalIds, resolveSteamAppId, sourceFromRemoteUrl, previewTwinKey } = require('./mediaSources')
 
 function normalizeVersionName(value, fallback = "Unknown") {
@@ -444,9 +445,12 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
           return;
         }
 
+        // No games+ access: LewdCorner art for a games+ thread is not fetched.
+        const withholdLc = await shouldWithholdLcMediaForRecord(recordId);
         const entries = [];
         const add = (source, assetType, url, preferredFilename, targetKind = "asset") => {
           const value = String(url || "").trim();
+          if (withholdLc && (source === "lewdcorner" || isLcMediaUrl(value))) return;
           if (!isRemoteHttpUrl(value)) return;
           if (!includeVideos && isVideo(value)) return;
           entries.push({ source, assetType, url: value, preferredFilename, targetKind });
@@ -544,7 +548,8 @@ const upsertMediaAsset = ({ recordId, source, assetType, path: assetPath, origin
   });
 };
 
-const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrder } = {}) => {
+const getBrowsePreviewUrls = async ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrder } = {}) => {
+  const withholdLc = await shouldWithholdLcMediaForLcId(lcId || null)
   return new Promise((resolve, reject) => {
     const atlasParam = atlasId || null;
     const f95Param = f95Id || null;
@@ -612,6 +617,7 @@ const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrde
         const addUrl = (source, value) => {
           const url = String(value || "").trim();
           if (!url) return;
+          if (withholdLc && (source === "lewdcorner" || isLcMediaUrl(url))) return;
           if (!isRemoteHttpUrl(url)) {
             invalidCount++;
             return;
@@ -702,7 +708,8 @@ const getSteamBrowseMediaForAppId = (appId) => {
   });
 };
 
-const getRemotePreviewUrls = (recordId, options = {}) => {
+const getRemotePreviewUrls = async (recordId, options = {}) => {
+  const withholdLc = await shouldWithholdLcMediaForRecord(recordId)
   return new Promise((resolve, reject) => {
     // When sourceAppId is provided (the appid of the currently-selected Steam
     // version), Steam-sourced media is restricted to THAT appid so the hero,
@@ -804,6 +811,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
           steamRef: row.steam_ref != null ? String(row.steam_ref) : null,
         }))
         .filter((row) => row.url)
+        .filter((row) => !withholdLc || (row.source !== "lewdcorner" && !isLcMediaUrl(row.url)))
         // When a specific Steam appid is selected, drop Steam media that belongs
         // to a different appid. Non-Steam rows (steamRef null) always pass.
         .filter((row) => !sourceAppId || row.steamRef == null || row.steamRef === sourceAppId);
@@ -833,7 +841,7 @@ const getRemotePreviewUrls = (recordId, options = {}) => {
               url: String(entry.url || "").trim(),
               source: entry.source,
             }))
-            .filter((entry) => entry.url);
+            .filter((entry) => entry.url && (!withholdLc || !isLcMediaUrl(entry.url)));
           // Videos bypass source priority so a trailer-only source cannot hide
           // screenshots from lower-priority sources.
           const trailerUrls = new Set(previewEntries.filter((entry) => isPreviewVideo(entry.url)).map((entry) => entry.url));
@@ -1076,7 +1084,8 @@ const getBanners = (recordId, appPath, isDev) => {
   });
 };
 
-const getRemoteBannerUrl = (recordId, options = {}) => {
+const getRemoteBannerUrl = async (recordId, options = {}) => {
+  const withholdLc = await shouldWithholdLcMediaForRecord(recordId)
   return new Promise((resolve, reject) => {
     getDb().get(
       `SELECT
@@ -1113,7 +1122,9 @@ const getRemoteBannerUrl = (recordId, options = {}) => {
           atlas: [row?.atlas_banner_wide, row?.atlas_banner],
         };
         for (const source of normalizeSourceOrder(options.sourceOrder)) {
-          const url = (bySource[source] || []).find(isRemoteHttpUrl);
+          const url = (bySource[source] || [])
+            .filter((candidate) => !withholdLc || (source !== "lewdcorner" && !isLcMediaUrl(candidate)))
+            .find(isRemoteHttpUrl);
           if (url) {
             resolve(url);
             return;

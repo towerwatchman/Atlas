@@ -213,6 +213,7 @@ module.exports = function registerSettingsHandlers(ctx) {
       const previousAppearance = ctx.appConfig?.Appearance
       const previousInterface = ctx.appConfig?.Interface
       const previousMetadata = ctx.appConfig?.Metadata
+      const previousShowGamesPlus = ctx.appConfig?.LewdCorner?.showGamesPlus
       const previousBindings = ctx.appConfig?.Shortcuts?.bindings
       // Merge over the live config rather than replacing it outright. Every
       // renderer save path spreads the whole object it got from getConfig(), so
@@ -293,7 +294,12 @@ module.exports = function registerSettingsHandlers(ctx) {
       const nextMetadata = nextSettings?.Metadata
       const metadataChanged =
         JSON.stringify(previousMetadata) !== JSON.stringify(nextMetadata)
-      if (metadataChanged && nextMetadata) {
+      // "Show Games+ content" changes which rows Browse returns and which
+      // banners a library title streams. The same broadcast makes open
+      // windows refetch, so the switch applies without a restart.
+      const gamesPlusChanged =
+        String(previousShowGamesPlus) !== String(nextSettings?.LewdCorner?.showGamesPlus)
+      if ((metadataChanged || gamesPlusChanged) && nextMetadata) {
         BrowserWindow.getAllWindows().forEach((win) => {
           if (!win.isDestroyed()) win.webContents.send('metadata-changed', nextMetadata)
         })

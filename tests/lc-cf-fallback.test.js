@@ -50,6 +50,7 @@ const installStubs = ({ windowHtml = null, cookieHeader = COOKIES } = {}) => {
     ensureFreshCookies: vi.fn(async () => true),
     getCookieHeaderForUrl: vi.fn(() => cookieHeader),
     getLcUserTier: vi.fn(() => 'VIP'),
+    hasGamesPlusAccess: vi.fn(() => true),
   }
   const electronStub = { ipcMain: { handle: () => {} } }
   const originalLoad = Module._load

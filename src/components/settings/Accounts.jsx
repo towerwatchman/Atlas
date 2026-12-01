@@ -22,11 +22,14 @@ const Accounts = () => {
   // Named for the checkbox, not the setting: the box is ticked only when the
   // user has turned auto-resolve off, which is not the default.
   const [doNotAutoResolve, setDoNotAutoResolve] = useState(false)
+  // On by default: a verified Plus account sees games+ unless it opts out.
+  const [showGamesPlus, setShowGamesPlus] = useState(true)
 
   useEffect(() => {
     window.electronAPI.getConfig().then((config) => {
       setShowResolveWindow(config?.Resolve?.showWindow === true)
       setDoNotAutoResolve(config?.Resolve?.manualResolve === true)
+      setShowGamesPlus(String(config?.LewdCorner?.showGamesPlus) !== 'false')
     })
   }, [])
 
@@ -49,6 +52,18 @@ const Accounts = () => {
   const handleManualResolveToggle = (checked) => {
     setDoNotAutoResolve(checked)
     saveResolve({ manualResolve: checked })
+  }
+
+  // Only a Plus account can see games+ at all, so the box only matters (and is
+  // only shown) for one. Re-read before writing for the same reason as above.
+  const handleShowGamesPlusToggle = (checked) => {
+    setShowGamesPlus(checked)
+    window.electronAPI.getConfig().then((config) => {
+      window.electronAPI.saveSettings({
+        ...config,
+        LewdCorner: { ...(config?.LewdCorner || {}), showGamesPlus: checked },
+      })
+    })
   }
 
   const loadAccounts = useCallback(async () => {
@@ -148,6 +163,20 @@ const Accounts = () => {
                   {account ? account.username : site.enabled ? site.hint : null}
                 </div>
               </div>
+
+              {account && site.id === 'lewdcorner' && tiers[site.id] === 'VIP' && (
+                <label
+                  className="flex items-center gap-2 self-start sm:self-auto text-xs"
+                  title="Off hides Games+ titles from Browse and stops Atlas loading their LewdCorner art and links, the same as a Standard account."
+                >
+                  <input
+                    type="checkbox"
+                    checked={showGamesPlus}
+                    onChange={(e) => handleShowGamesPlusToggle(e.target.checked)}
+                  />
+                  <span>Show Games+ content</span>
+                </label>
+              )}
 
               {site.enabled && (account ? (
                 <button

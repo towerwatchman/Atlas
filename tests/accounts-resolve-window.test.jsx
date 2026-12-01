@@ -81,3 +81,26 @@ test('ticking it saves Resolve.manualResolve: true without losing showWindow', a
   expect(saved?.Resolve.manualResolve).toBe(true)
   expect(saved?.Resolve.showWindow).toBe(true)
 })
+
+// "Show Games+ content" only means something to a verified Plus account, so it
+// is shown for one and nowhere else.
+const withLcAccount = (tier) => {
+  window.electronAPI.listAccounts = async () => [{ site: 'lewdcorner', connected: true, username: 'u' }]
+  window.electronAPI.getLcUserTier = async () => ({ tier })
+}
+
+test('the games+ checkbox is hidden without a Plus LewdCorner account', async () => {
+  withLcAccount('Free')
+  await renderSettled(<Accounts />)
+  expect(screen.queryByLabelText(/show games\+ content/i)).toBeNull()
+})
+
+test('a Plus account sees the games+ checkbox ticked by default, and unticking saves it', async () => {
+  withLcAccount('VIP')
+  await renderSettled(<Accounts />)
+  const box = screen.getByLabelText(/show games\+ content/i)
+  expect(box.checked).toBe(true)
+  await act(async () => { fireEvent.click(box) })
+  expect(saved?.LewdCorner.showGamesPlus).toBe(false)
+  expect(saved?.Resolve.showWindow).toBe(true)
+})

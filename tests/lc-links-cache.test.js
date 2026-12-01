@@ -17,13 +17,14 @@ const electronStub = () => ({
   },
 })
 
-const installStubs = ({ userTier = 'Free', threadTier = 'Free', cookie = 'xf_session=test' } = {}) => {
+const installStubs = ({ userTier = 'Free', threadTier = 'Free', cookie = 'xf_session=test', showGamesPlus = true } = {}) => {
   ipcHandlers.clear()
   const stub = electronStub()
   const accountStub = {
     ensureFreshCookies: vi.fn(async () => true),
     getCookieHeaderForUrl: vi.fn(() => cookie),
     getLcUserTier: vi.fn(() => userTier),
+    hasGamesPlusAccess: vi.fn(() => showGamesPlus && userTier === 'VIP'),
   }
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
@@ -145,6 +146,37 @@ describe('lc tier gate (mirrors Browse)', () => {
     expect((await nullUserVip.__testables.ipcHandler({ lcId: '5' })).code).toBe(
       'TIER_RESTRICTED',
     )
+  })
+
+  it('refuses a games+ thread before fetching it when a Plus user switched games+ off', async () => {
+    installStubs({ userTier: 'VIP', showGamesPlus: false })
+    const lcLinks = fresh('../electron/ipc/lcLinks.js')
+    lcLinks.__testables.setTierLookup(async () => 'VIP')
+    const fetchMock = vi.fn(async () => htmlResponse(page('true', bodyWithMega)))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await lcLinks.__testables.ipcHandler({ lcId: '3272' })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('GAMES_PLUS_DISABLED')
+    expect(result.error).toMatch(/Show Games\+ content/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('still serves Free threads to a Plus user who switched games+ off', async () => {
+    installStubs({ userTier: 'VIP', showGamesPlus: false })
+    const lcLinks = fresh('../electron/ipc/lcLinks.js')
+    lcLinks.__testables.setTierLookup(async () => 'Free')
+    vi.stubGlobal('fetch', vi.fn(async () => htmlResponse(page('true', bodyWithMega))))
+    expect((await lcLinks.__testables.ipcHandler({ lcId: '3273' })).ok).toBe(true)
+  })
+
+  it('does not fetch a games+ thread for a Standard account', async () => {
+    installStubs({ userTier: 'Free' })
+    const lcLinks = fresh('../electron/ipc/lcLinks.js')
+    lcLinks.__testables.setTierLookup(async () => 'VIP')
+    const fetchMock = vi.fn(async () => htmlResponse(page('true', bodyWithMega)))
+    vi.stubGlobal('fetch', fetchMock)
+    expect((await lcLinks.__testables.ipcHandler({ lcId: '3274' })).code).toBe('TIER_RESTRICTED')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('returns NOT_LOGGED_IN on a guest render', async () => {

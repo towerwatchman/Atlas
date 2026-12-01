@@ -15,7 +15,7 @@ const {
   unionColumnsForSearchFieldIds, normalizeSearchFieldIds,
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
-const { getLcUserTier } = require('../accounts/accountStore')
+const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
@@ -1457,8 +1457,9 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     // rescrape fills the tier in.
     //
     // Not-logged-in (getLcUserTier returns null) is treated the same as Standard:
-    // an unauthenticated user must not see members-only content.
-    if (getLcUserTier() !== 'VIP') {
+    // an unauthenticated user must not see members-only content. A Plus user
+    // who switched "Show Games+ content" off gets the same view.
+    if (!hasGamesPlusAccess()) {
       filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free')`);
     }
     const toArray = (value) => {

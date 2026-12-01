@@ -46,7 +46,7 @@ const {
   indexColumnsForSearchFieldIds, normalizeSearchFieldIds,
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
-const { getLcUserTier } = require('../accounts/accountStore')
+const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { buildTagsFilterValue, normalizeTagText, normalizeTagList, splitTagSources } = require('./tagTokens')
 const { tokenPredicate, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
@@ -1096,8 +1096,9 @@ const buildIndexWhere = (search = {}, filters = {}) => {
   //
   // Not-logged-in (getLcUserTier returns null) is intentionally treated the same
   // as Standard: an unauthenticated user must not see members-only content. It
-  // flips to full visibility only once tier detection reports 'VIP'.
-  if (getLcUserTier() !== 'VIP') {
+  // flips to full visibility only once tier detection reports 'VIP', and only
+  // while Settings > Accounts "Show Games+ content" is on.
+  if (!hasGamesPlusAccess()) {
     parts.push(`(ci.lc_id IS NULL OR lct.tier = 'Free')`)
   }
   const params = []

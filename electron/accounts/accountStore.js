@@ -160,6 +160,26 @@ function getLcUserTier() {
   return lcTierCache || null
 }
 
+// Settings > Accounts "Show Games+ content". Held here beside the tier so the
+// synchronous SQL builders and the link gate read one answer. On by default:
+// a verified Plus account sees games+ unless the user opts out, the same way
+// lewdcorner.com shows the Games+ section to members who go looking for it.
+let gamesPlusEnabled = true
+
+// Fed from config at startup and after every settings save (main.js), since
+// accountStore cannot read appConfig itself. ini round-trips booleans, but a
+// hand-edited 'false' string must still switch it off.
+function setGamesPlusEnabled(enabled) {
+  gamesPlusEnabled = enabled !== false && enabled !== 'false'
+}
+
+// The one gate for games+ (non-Free LewdCorner) content: a verified Plus
+// account that has not opted out. Everyone else gets the Free-thread view,
+// which also means Atlas never requests a games+ thread's media or links.
+function hasGamesPlusAccess() {
+  return gamesPlusEnabled && getLcUserTier() === 'VIP'
+}
+
 function listAccounts() {
   return Object.keys(SITES).map((site) => {
     const entry = store[site]
@@ -414,6 +434,8 @@ module.exports = {
   getCookieHeaderForUrl,
   refererForUrl,
   getLcUserTier,
+  setGamesPlusEnabled,
+  hasGamesPlusAccess,
   ensureFreshCookies,
   refreshAllAccounts,
   verifyLcTier,
