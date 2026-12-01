@@ -54,8 +54,10 @@ const Accounts = () => {
     saveResolve({ manualResolve: checked })
   }
 
-  // Only a Plus account can see games+ at all, so the box only matters (and is
-  // only shown) for one. Re-read before writing for the same reason as above.
+  // Shown whenever a LewdCorner login is present. Only a Plus account can see
+  // games+ at all, so for any other account the box is disabled and says so;
+  // the stored choice still applies if the account later verifies as Plus.
+  // Re-read before writing for the same reason as above.
   const handleShowGamesPlusToggle = (checked) => {
     setShowGamesPlus(checked)
     window.electronAPI.getConfig().then((config) => {
@@ -164,17 +166,25 @@ const Accounts = () => {
                 </div>
               </div>
 
-              {account && site.id === 'lewdcorner' && tiers[site.id] === 'VIP' && (
+              {account && site.id === 'lewdcorner' && (
                 <label
-                  className="flex items-center gap-2 self-start sm:self-auto text-xs"
-                  title="Off hides Games+ titles from Browse and stops Atlas loading their LewdCorner art and links, the same as a Standard account."
+                  className={`flex items-center gap-2 self-start sm:self-auto text-xs ${
+                    tiers[site.id] === 'VIP' ? '' : 'opacity-60'
+                  }`}
+                  title={tiers[site.id] === 'VIP'
+                    ? 'Off hides Games+ titles from Browse and stops Atlas loading any of their LewdCorner images or links, the same as a Standard account.'
+                    : 'Games+ content needs a LewdCorner Plus account. Without one, Atlas never loads Games+ images or links.'}
                 >
                   <input
                     type="checkbox"
-                    checked={showGamesPlus}
+                    checked={tiers[site.id] === 'VIP' && showGamesPlus}
+                    disabled={tiers[site.id] !== 'VIP'}
                     onChange={(e) => handleShowGamesPlusToggle(e.target.checked)}
                   />
-                  <span>Show Games+ content</span>
+                  <span>
+                    Show Games+ content
+                    {tiers[site.id] !== 'VIP' && <span className="text-text/50"> (Plus only)</span>}
+                  </span>
                 </label>
               )}
 

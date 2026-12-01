@@ -21,6 +21,7 @@ const {
   nextCreatedAt,
 } = require('../db/media')
 const dbIndexForMedia = require('../db/index')
+const { assertLcMediaAllowed } = require('../db/gamesPlusGate')
 const liveMediaDb = () => dbIndexForMedia.db
 
 const isVideoUrl = (url) => /\.(mp4|webm|m4v|mpd)(\?|#|$)/i.test(String(url || ''))
@@ -1242,6 +1243,8 @@ module.exports = function registerMediaHandlers(ctx) {
       } while (await previewIdentifierExists(recordId, relPath))
       destPath = path.join(imageDir, fileName)
 
+      // Pasted URLs go through the games+ gate like every other download.
+      await assertLcMediaAllowed(url)
       const response = await axios.get(url, {
         responseType: 'stream',
         maxRedirects: 5,
@@ -1353,6 +1356,7 @@ module.exports = function registerMediaHandlers(ctx) {
       return { success: false, error: 'Invalid request' }
     }
     try {
+      await assertLcMediaAllowed(url)
       const response = await axios.get(url, {
         responseType: 'arraybuffer',
         maxRedirects: 5,

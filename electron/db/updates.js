@@ -6,6 +6,7 @@ const dbModule = require('./index')
 const getDb = () => dbModule.db
 const { insertJsonData } = require('./atlas')
 const { withWriteLock } = require('./writeLock')
+const { invalidateLcMediaAllowlist } = require('./gamesPlusGate')
 const {
   refreshCatalogIndexForAtlasIds,
   markCatalogIndexStale,
@@ -471,6 +472,9 @@ const checkDbUpdates = async (updatesDir, mainWindow) => {
           insertJsonData(data.lewdcorner, "lewdcorner_data"));
         collectAtlasIds(touchedAtlasIds, data.lewdcorner);
       }
+      // Tiers and art URLs may have changed in this package (a thread moving
+      // to games+ included); the games+ media allowlist rebuilds on next use.
+      invalidateLcMediaAllowlist();
 
       // Full snapshot reconciliation: remove games that no longer exist on the
       // server (keeping/flagging any the user still owns or has wishlisted).

@@ -115,6 +115,116 @@ describe('banner candidate chain', () => {
   })
 })
 
+describe('Free-thread allowlist (every road asks isLcMediaAllowed)', () => {
+  beforeEach(() => gate.invalidateLcMediaAllowlist())
+
+  it('without access, allows only LewdCorner URLs listed as Free-thread art', async () => {
+    access = false
+    await seedGamesPlusAndFree()
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/free.jpg')).toBe(true)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/free-1.jpg')).toBe(true)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/vip.jpg')).toBe(false)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/vip-trailer.mp4')).toBe(false)
+    // Unknown to the catalog: refused, not guessed at.
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/data/attachments/999/unknown.jpg')).toBe(false)
+    expect(await gate.isLcMediaAllowed('https://cdn.lewdcorner.com/vip.jpg')).toBe(false)
+    // Not LewdCorner-hosted: never gated.
+    expect(await gate.isLcMediaAllowed('https://f95.example/banner.jpg')).toBe(true)
+  })
+
+  it('with access, allows everything', async () => {
+    await seedGamesPlusAndFree()
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/vip.jpg')).toBe(true)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/data/attachments/999/unknown.jpg')).toBe(true)
+  })
+
+  it('takes Atlas art only from titles whose LC threads are all Free', async () => {
+    access = false
+    await seedGamesPlusAndFree()
+    await run(`INSERT INTO atlas_data (atlas_id, banner, previews) VALUES (?, ?, ?), (?, ?, ?)`, [
+      11, 'https://lewdcorner.com/atlas-vip.jpg', 'https://lewdcorner.com/atlas-vip-1.jpg',
+      12, 'https://lewdcorner.com/atlas-free.jpg', 'https://lewdcorner.com/atlas-free-1.jpg',
+    ])
+    gate.invalidateLcMediaAllowlist()
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/atlas-free.jpg')).toBe(true)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/atlas-free-1.jpg')).toBe(true)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/atlas-vip.jpg')).toBe(false)
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/atlas-vip-1.jpg')).toBe(false)
+  })
+
+  it('a NULL tier is not Free', async () => {
+    access = false
+    await seedTitle({ recordId: 3, lcId: 13, tier: null, banner: 'https://lewdcorner.com/null.jpg', screens: '' })
+    expect(await gate.isLcMediaAllowed('https://lewdcorner.com/null.jpg')).toBe(false)
+  })
+
+  it('the downloaders refuse with a coded error', async () => {
+    access = false
+    await seedGamesPlusAndFree()
+    await expect(gate.assertLcMediaAllowed('https://lewdcorner.com/vip.jpg'))
+      .rejects.toMatchObject({ code: 'GAMES_PLUS_BLOCKED' })
+    await expect(gate.assertLcMediaAllowed('https://lewdcorner.com/free.jpg')).resolves.toBeUndefined()
+  })
+})
+
+describe('local files already on disk (atlas-media gate)', () => {
+  beforeEach(() => gate.invalidateLcMediaAllowlist())
+
+  it('refuses a downloaded games+ LewdCorner file without access, serves it with access', async () => {
+    await seedGamesPlusAndFree()
+    await run(`INSERT INTO banners (record_id, path, type, remote_url) VALUES (?, ?, ?, ?)`,
+      [1, 'data/images/1/banner_lewdcorner_mc.webp', 'small', 'https://lewdcorner.com/vip.jpg'])
+    await run(`INSERT INTO previews (record_id, path, remote_url) VALUES (?, ?, ?)`,
+      [2, 'data\\images\\2\\preview_lewdcorner_001.webp', 'https://lewdcorner.com/free-1.jpg'])
+
+    expect(await gate.isLocalMediaAllowed('data/images/1/banner_lewdcorner_mc.webp')).toBe(true)
+    access = false
+    expect(await gate.isLocalMediaAllowed('data/images/1/banner_lewdcorner_mc.webp')).toBe(false)
+    // Windows-style stored path, Free thread: served.
+    expect(await gate.isLocalMediaAllowed('data/images/2/preview_lewdcorner_001.webp')).toBe(true)
+  })
+
+  it('refuses an LC-named file of a games+ record even with no stored URL', async () => {
+    access = false
+    await seedGamesPlusAndFree()
+    expect(await gate.isLocalMediaAllowed('data/images/1/preview_lewdcorner_002.webp')).toBe(false)
+    expect(await gate.isLocalMediaAllowed('data/images/2/preview_lewdcorner_002.webp')).toBe(true)
+  })
+
+  it('always serves custom uploads and art from other sources', async () => {
+    access = false
+    await seedGamesPlusAndFree()
+    expect(await gate.isLocalMediaAllowed('data/images/1/banner_custom_mc.webp')).toBe(true)
+    expect(await gate.isLocalMediaAllowed('data/images/1/preview_f95_001.webp')).toBe(true)
+  })
+})
+
+describe('network gate wiring', () => {
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+
+  it('cancels default-session LewdCorner requests the allowlist refuses, and gates atlas-media', () => {
+    const main = read('electron/main.js')
+    const gateFn = main.slice(main.indexOf('function registerGamesPlusMediaGate'), main.indexOf('function purgeGamesPlusMediaFromWindows'))
+    expect(gateFn).toContain('session.defaultSession.webRequest.onBeforeRequest')
+    expect(gateFn).toContain("'*://*.lewdcorner.com/*'")
+    expect(gateFn).toContain('isLcMediaAllowed(details.url)')
+    expect(gateFn).toContain('callback({ cancel: true })')
+    expect(main).toMatch(/registerMediaAuthHeaders\(\)\s*\n\s*registerGamesPlusMediaGate\(\)/)
+    const proto = main.slice(main.indexOf("protocol.handle('atlas-media'"), main.indexOf('initializeDatabase(dataDir)'))
+    expect(proto).toContain('isLocalMediaAllowed(')
+    expect(main).toMatch(/onGamesPlusAccessChange\(\(hasAccess\) => \{\s*\n\s*if \(!hasAccess\) purgeGamesPlusMediaFromWindows\(\)/)
+  })
+
+  it('every axios image download asks the gate first', () => {
+    const utils = read('electron/imageUtils.js')
+    const cond = utils.slice(utils.indexOf('async function conditionalFetchImage'), utils.indexOf('async function encodeToWebp'))
+    expect(cond).toMatch(/^\s*await assertLcMediaAllowed\(url\);/m)
+    expect(utils.match(/await assertLcMediaAllowed\(url\)/g)).toHaveLength(2)
+    const ipcMedia = read('electron/ipc/media.js')
+    expect(ipcMedia.match(/await assertLcMediaAllowed\(url\)/g)).toHaveLength(2)
+  })
+})
+
 describe('accountStore.hasGamesPlusAccess', () => {
   it('needs a Plus tier, so the setting alone never opens games+', () => {
     vi.restoreAllMocks()
@@ -122,6 +232,16 @@ describe('accountStore.hasGamesPlusAccess', () => {
     // No account was loaded in this test, so the tier is unknown.
     expect(accountStore.getLcUserTier()).toBeNull()
     expect(accountStore.hasGamesPlusAccess()).toBe(false)
+  })
+})
+
+describe('accountStore access requires a login', () => {
+  it('a remembered Plus tier without an LC session is not access', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'electron/accounts/accountStore.js'), 'utf8')
+    const fn = src.slice(src.indexOf('function hasGamesPlusAccess'), src.indexOf('const gamesPlusListeners'))
+    expect(fn).toContain("getLcUserTier() === 'VIP'")
+    expect(fn).toContain('Boolean(cookieHeaderCache.lewdcorner)')
+    expect(fn).toContain('gamesPlusEnabled')
   })
 })
 

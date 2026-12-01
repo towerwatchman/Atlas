@@ -92,6 +92,7 @@ const {
   getAllDownloadableAssetUrlsForRecord, upsertMediaAsset,
   deleteBanner, deletePreviews,
 } = require('./db/media')
+const { isLcMediaAllowed, isLocalMediaAllowed } = require('./db/gamesPlusGate')
 
 const {
   searchAtlas, searchAtlasByF95Id, findF95Id, GetAtlasIDbyRecord,
@@ -342,7 +343,73 @@ function registerMediaAuthHeaders() {
 // Backwards-compatible alias for the original call site.
 function registerLewdCornerMediaHeaders() {
   registerMediaAuthHeaders()
+  registerGamesPlusMediaGate()
 }
+
+let gamesPlusMediaGateRegistered = false
+// Request ids already let through, so a redirect of an allowed Free image
+// (attachment URL -> data/ CDN URL, which onBeforeRequest sees again under the
+// same id) is not refused for having a URL the catalog never listed.
+const allowedLcRequestIds = new Set()
+
+// Network-level backstop for the games+ gate. The data layer already keeps
+// games+ LewdCorner URLs out of what it hands the renderer; this makes sure
+// that nothing the renderer requests from lewdcorner.com - a URL from a stale
+// row, a template field, a path nobody thought of - is fetched unless the
+// user has games+ access or the URL is known Free-thread art. It is only on
+// the default session, which every app window uses; the login, forum and
+// resolver windows run on their own partitions and are untouched. Main-process
+// axios downloads do not pass through here and are gated in imageUtils and
+// ipc/media.js. Top-level navigations are left alone: no app window navigates
+// to LewdCorner, and refusing one would only break an explicit "open" action.
+function registerGamesPlusMediaGate() {
+  if (gamesPlusMediaGateRegistered) return
+  gamesPlusMediaGateRegistered = true
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['*://lewdcorner.com/*', '*://*.lewdcorner.com/*'] },
+    (details, callback) => {
+      if (details.resourceType === 'mainFrame' || allowedLcRequestIds.has(details.id)) {
+        callback({})
+        return
+      }
+      isLcMediaAllowed(details.url)
+        .then((allowed) => {
+          if (allowed) {
+            allowedLcRequestIds.add(details.id)
+            // Ids are per-request and never reused; keep the set from growing
+            // without bound over a long session.
+            if (allowedLcRequestIds.size > 5000) allowedLcRequestIds.clear()
+            callback({})
+          } else {
+            callback({ cancel: true })
+          }
+        })
+        .catch(() => callback({ cancel: true }))
+    },
+  )
+}
+
+// When games+ access goes away (setting off, logout, tier drop) the images it
+// unlocked may still be in Chromium's HTTP cache and in each window's memory
+// cache, and both can repaint them without a request the gate would see.
+// Clear the HTTP cache and reload the open app windows so they come back with
+// only what is allowed. The window the change was made from (Settings) keeps
+// its state; it shows no game art.
+function purgeGamesPlusMediaFromWindows() {
+  allowedLcRequestIds.clear()
+  session.defaultSession.clearCache()
+    .catch((err) => console.warn('games+ gate: cache clear failed:', err.message))
+    .finally(() => {
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (win.isDestroyed() || win === settingsWindow) return
+        if (win.webContents.session !== session.defaultSession) return
+        win.webContents.reloadIgnoringCache()
+      })
+    })
+}
+accountStore.onGamesPlusAccessChange((hasAccess) => {
+  if (!hasAccess) purgeGamesPlusMediaFromWindows()
+})
 
 // Dev-only tier log; never fires in a shipped build.
 function logLcTierResult(result) {
@@ -2161,6 +2228,11 @@ app.whenReady().then(async () => {
         resolved.toLowerCase().startsWith(baseResolved.toLowerCase() + path.sep)
       if (!withinBase) {
         console.warn('atlas-media: blocked out-of-base request:', resolved)
+        return new Response('Forbidden', { status: 403 })
+      }
+      // Earlier downloads of games+ LewdCorner art stay on disk; without
+      // games+ access they are not served (see db/gamesPlusGate.js).
+      if (!(await isLocalMediaAllowed(path.relative(baseResolved, resolved)))) {
         return new Response('Forbidden', { status: 403 })
       }
       const data = await fsp.readFile(resolved)

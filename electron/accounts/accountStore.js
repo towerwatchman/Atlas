@@ -114,6 +114,7 @@ function rebuildCookieCache() {
     const secret = readSecret(lcEntry)
     if (secret && secret.tier) lcTierCache = secret.tier
   }
+  emitGamesPlusAccessIfChanged()
 }
 
 function init(dataDir, lewdcornerConfig) {
@@ -171,13 +172,42 @@ let gamesPlusEnabled = true
 // hand-edited 'false' string must still switch it off.
 function setGamesPlusEnabled(enabled) {
   gamesPlusEnabled = enabled !== false && enabled !== 'false'
+  emitGamesPlusAccessIfChanged()
 }
 
-// The one gate for games+ (non-Free LewdCorner) content: a verified Plus
-// account that has not opted out. Everyone else gets the Free-thread view,
-// which also means Atlas never requests a games+ thread's media or links.
+// The one gate for games+ (non-Free LewdCorner) content: a signed-in LC
+// session, a verified Plus tier, and the setting on. The session is required
+// on its own because the tier outlives it in the store: a stored 'VIP' with no
+// cookie is not a login. Everyone else gets the Free-thread view, which also
+// means Atlas never requests a games+ thread's media or links.
 function hasGamesPlusAccess() {
-  return gamesPlusEnabled && getLcUserTier() === 'VIP'
+  return gamesPlusEnabled
+    && getLcUserTier() === 'VIP'
+    && Boolean(cookieHeaderCache.lewdcorner)
+}
+
+// Access flips on login, logout, a tier check or the setting. Listeners (the
+// main process's network gate) need the off edge to purge images already
+// cached in open windows, so every place that can change one input reports.
+const gamesPlusListeners = new Set()
+let lastGamesPlusAccess = false
+
+function onGamesPlusAccessChange(listener) {
+  gamesPlusListeners.add(listener)
+  return () => gamesPlusListeners.delete(listener)
+}
+
+function emitGamesPlusAccessIfChanged() {
+  const now = hasGamesPlusAccess()
+  if (now === lastGamesPlusAccess) return
+  lastGamesPlusAccess = now
+  for (const listener of gamesPlusListeners) {
+    try {
+      listener(now)
+    } catch (err) {
+      console.warn('accountStore: games+ access listener failed:', err.message)
+    }
+  }
 }
 
 function listAccounts() {
@@ -300,6 +330,7 @@ function removeAccount(site) {
     rebuildCookieCache()
   }
   cookieHeaderCache[site] = ''
+  emitGamesPlusAccessIfChanged()
   return { ok: true }
 }
 
@@ -396,6 +427,7 @@ async function verifyLcTier({ force = false } = {}) {
 
   // Update the in-memory cache.
   lcTierCache = lcTier
+  emitGamesPlusAccessIfChanged()
 
   // Re-read the live entry before persisting. verifyLcTier can run concurrently
   // with ensureFreshCookies / removeAccount (main.js launches both at startup
@@ -436,6 +468,7 @@ module.exports = {
   getLcUserTier,
   setGamesPlusEnabled,
   hasGamesPlusAccess,
+  onGamesPlusAccessChange,
   ensureFreshCookies,
   refreshAllAccounts,
   verifyLcTier,
