@@ -9,14 +9,8 @@ const dbModule = require('./index')
 const getDb = () => dbModule.db
 const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
-const { isGamesPlusTitle, isGamesPlusTitleByRecord } = require('./lewdcorner')
 const { deletePathWithElevationFallback } = require('../deleteUtils')
 const { normalizeSourceOrder, parseExternalIds, resolveSteamAppId, sourceFromRemoteUrl, previewTwinKey } = require('./mediaSources')
-
-// One detector for both the source column and the URL, so a catalog row that
-// points at LewdCorner art cannot slip through under another source label.
-const isLcMedia = (source, url) =>
-  source === 'lewdcorner' || sourceFromRemoteUrl(url) === 'lewdcorner'
 
 function normalizeVersionName(value, fallback = "Unknown") {
   const normalized = String(value ?? "").trim();
@@ -450,13 +444,9 @@ const getAllDownloadableAssetUrlsForRecord = (recordId, options = {}) => {
           return;
         }
 
-        // Block LewdCorner media for games+ titles. A failed tier lookup must
-        // not unlock it.
-        const lcGamesPlus = await isGamesPlusTitleByRecord(recordId).catch(() => true);
         const entries = [];
         const add = (source, assetType, url, preferredFilename, targetKind = "asset") => {
           const value = String(url || "").trim();
-          if (lcGamesPlus && isLcMedia(source, value)) return;
           if (!isRemoteHttpUrl(value)) return;
           if (!includeVideos && isVideo(value)) return;
           entries.push({ source, assetType, url: value, preferredFilename, targetKind });
@@ -554,8 +544,7 @@ const upsertMediaAsset = ({ recordId, source, assetType, path: assetPath, origin
   });
 };
 
-const getBrowsePreviewUrls = async ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrder } = {}) => {
-  const lcGamesPlus = lcId != null && await isGamesPlusTitle(lcId).catch(() => true)
+const getBrowsePreviewUrls = ({ atlasId, f95Id, steamId, gogId, lcId, sourceOrder } = {}) => {
   return new Promise((resolve, reject) => {
     const atlasParam = atlasId || null;
     const f95Param = f95Id || null;
@@ -623,7 +612,6 @@ const getBrowsePreviewUrls = async ({ atlasId, f95Id, steamId, gogId, lcId, sour
         const addUrl = (source, value) => {
           const url = String(value || "").trim();
           if (!url) return;
-          if (lcGamesPlus && isLcMedia(source, url)) return;
           if (!isRemoteHttpUrl(url)) {
             invalidCount++;
             return;
@@ -640,9 +628,7 @@ const getBrowsePreviewUrls = async ({ atlasId, f95Id, steamId, gogId, lcId, sour
         const gogRows = (rows || []).filter((row) => row.source === "gog_screens");
 
         f95Rows.forEach((row) => addUrl("f95", row.url_blob));
-        if (!lcGamesPlus) {
-          lewdCornerRows.forEach((row) => parsePreviewList(row.url_blob).forEach((url) => addUrl("lewdcorner", url)));
-        }
+        lewdCornerRows.forEach((row) => parsePreviewList(row.url_blob).forEach((url) => addUrl("lewdcorner", url)));
         atlasRows.forEach((row) => addUrl("atlas", row.url_blob));
         steamRows.forEach((row) => addUrl("steam", row.url_blob));
         gogRows.forEach((row) => addUrl("gog", row.url_blob));
@@ -664,9 +650,7 @@ const getBrowsePreviewUrls = async ({ atlasId, f95Id, steamId, gogId, lcId, sour
             }
 
             parsePreviewList(row?.screens).forEach((url) => addUrl("f95", url));
-            if (!lcGamesPlus) {
-              parsePreviewList(row?.lewdcorner_screens).forEach((url) => addUrl("lewdcorner", url));
-            }
+            parsePreviewList(row?.lewdcorner_screens).forEach((url) => addUrl("lewdcorner", url));
             parsePreviewList(row?.previews).forEach((url) => addUrl("atlas", url));
 
             console.log(
@@ -718,8 +702,7 @@ const getSteamBrowseMediaForAppId = (appId) => {
   });
 };
 
-const getRemotePreviewUrls = async (recordId, options = {}) => {
-  const lcGamesPlus = await isGamesPlusTitleByRecord(recordId).catch(() => true)
+const getRemotePreviewUrls = (recordId, options = {}) => {
   return new Promise((resolve, reject) => {
     // When sourceAppId is provided (the appid of the currently-selected Steam
     // version), Steam-sourced media is restricted to THAT appid so the hero,
@@ -821,7 +804,6 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
           steamRef: row.steam_ref != null ? String(row.steam_ref) : null,
         }))
         .filter((row) => row.url)
-        .filter((row) => !lcGamesPlus || !isLcMedia(row.source, row.url))
         // When a specific Steam appid is selected, drop Steam media that belongs
         // to a different appid. Non-Steam rows (steamRef null) always pass.
         .filter((row) => !sourceAppId || row.steamRef == null || row.steamRef === sourceAppId);
@@ -851,7 +833,7 @@ const getRemotePreviewUrls = async (recordId, options = {}) => {
               url: String(entry.url || "").trim(),
               source: entry.source,
             }))
-            .filter((entry) => entry.url && (!lcGamesPlus || !isLcMedia(entry.source, entry.url)));
+            .filter((entry) => entry.url);
           // Videos bypass source priority so a trailer-only source cannot hide
           // screenshots from lower-priority sources.
           const trailerUrls = new Set(previewEntries.filter((entry) => isPreviewVideo(entry.url)).map((entry) => entry.url));
@@ -1094,8 +1076,7 @@ const getBanners = (recordId, appPath, isDev) => {
   });
 };
 
-const getRemoteBannerUrl = async (recordId, options = {}) => {
-  const lcGamesPlus = await isGamesPlusTitleByRecord(recordId).catch(() => true)
+const getRemoteBannerUrl = (recordId, options = {}) => {
   return new Promise((resolve, reject) => {
     getDb().get(
       `SELECT
@@ -1132,9 +1113,7 @@ const getRemoteBannerUrl = async (recordId, options = {}) => {
           atlas: [row?.atlas_banner_wide, row?.atlas_banner],
         };
         for (const source of normalizeSourceOrder(options.sourceOrder)) {
-          const url = (bySource[source] || [])
-            .filter((candidate) => !lcGamesPlus || !isLcMedia(source, candidate))
-            .find(isRemoteHttpUrl);
+          const url = (bySource[source] || []).find(isRemoteHttpUrl);
           if (url) {
             resolve(url);
             return;

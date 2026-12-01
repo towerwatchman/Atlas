@@ -276,7 +276,7 @@ test('saving reports a thrown IPC error without refreshing', async () => {
   expect(onClose).not.toHaveBeenCalled()
 })
 
-test('games+ titles show no server text in the editor', async () => {
+test('games+ titles show their server values in the editor like any title', async () => {
   getGame = vi.fn(async () => ({
     ...catalogGame(),
     lewdcornerTier: 'Premium',
@@ -291,12 +291,10 @@ test('games+ titles show no server text in the editor', async () => {
 
   const website = screen.getByLabelText('Website value')
   expect(website.value).toBe('')
-  expect(website.placeholder).toBe('')
+  expect(website.placeholder).toBe('https://lewdcorner.com/threads/23546/')
   const twitter = screen.getByLabelText('Twitter / X value')
   expect(twitter.value).toBe('')
-  expect(twitter.placeholder).toBe('')
-  expect(screen.queryByText('server_handle')).toBeNull()
-  expect(screen.queryByText('https://lewdcorner.com/page')).toBeNull()
+  expect(twitter.placeholder).toBe('server_handle')
   expect(screen.queryByLabelText('Remove Website')).toBeNull()
   expect(screen.queryByLabelText('Remove Twitter / X')).toBeNull()
   expect(screen.getByLabelText('Remove Patreon')).toBeTruthy()

@@ -47,7 +47,6 @@ const {
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
 const { getLcUserTier } = require('../accounts/accountStore')
-const { getGamesPlusCatalogGuard } = require('../config/runtimeConfig')
 const { buildTagsFilterValue, normalizeTagText, normalizeTagList, splitTagSources } = require('./tagTokens')
 const { tokenPredicate, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
@@ -1100,11 +1099,6 @@ const buildIndexWhere = (search = {}, filters = {}) => {
   // flips to full visibility only once tier detection reports 'VIP'.
   if (getLcUserTier() !== 'VIP') {
     parts.push(`(ci.lc_id IS NULL OR lct.tier = 'Free')`)
-  }
-  // Separate from the account-tier gate above: this one is a settings toggle,
-  // and keeps games+ LC titles also reachable through another catalog.
-  if (getGamesPlusCatalogGuard()) {
-    parts.push(`(ci.lc_id IS NULL OR lct.tier = 'Free' OR ci.f95_id IS NOT NULL OR ci.steam_id IS NOT NULL OR ci.gog_id IS NOT NULL OR ci.site_url LIKE '%store.steampowered.com/app/%' OR EXISTS (SELECT 1 FROM atlas_external_steam aes WHERE aes.atlas_id = ci.atlas_id))`)
   }
   const params = []
 

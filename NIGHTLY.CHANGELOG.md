@@ -16,7 +16,7 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 - **feat(settings)**: game list and filter sidebar visibility persist across views and restarts.
 - **changed(themes)**: accent strip follows the active theme's setting.
 - **fix(media)**: show all linked Steam trailers and merge season previews on installed titles.
-- **changed(media)**: block media, downloads and catalog links from games+ titles. Add a option gate in accounts for games+ browsing.
+- **revert(media)**: games+ titles are no longer blocked. Their media, links and catalog listings are back, gated only by the LewdCorner account tier check (VIP sees games+, others see Free threads).
 - **changed(edit)**: Allow edit external links in Game Details as well as Edit Details -> Mappings 
 - **feat(media)**: revise media upload panel UI in Media Tab & support batch upload urls
 - **feat(media)**: support paste from clipboard media upload & its shortcut

@@ -20,7 +20,7 @@ test('a local title gets a pen beside Previews that opens the Media tab', () => 
   expect(section).toMatch(/<h2[^>]*>Previews<\/h2>/)
   expect(section).toMatch(/canManageLocalTitle/)
   expect(section).toMatch(/onClick=\{\(\) => openProperties\('Media'\)\}/)
-  const open = src.slice(src.indexOf('const openProperties ='), src.indexOf('const gamesPlus ='))
+  const open = src.slice(src.indexOf('const openProperties ='), src.indexOf('const manualWebsite ='))
   expect(open).toContain('openGameProperties(game.record_id, tab)')
 })
 
