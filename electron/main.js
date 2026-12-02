@@ -93,6 +93,7 @@ const {
   deleteBanner, deletePreviews,
 } = require('./db/media')
 const { isLcMediaAllowed, isLocalMediaAllowed } = require('./db/gamesPlusGate')
+const { createLcRequestPacer } = require('./lcRequestPacer')
 
 const {
   searchAtlas, searchAtlasByF95Id, findF95Id, GetAtlasIDbyRecord,
@@ -346,6 +347,10 @@ function registerLewdCornerMediaHeaders() {
   registerGamesPlusMediaGate()
 }
 
+// 4 at a time, 100 ms apart; why is in electron/lcRequestPacer.js.
+const lcRequestPacer = createLcRequestPacer({ maxConcurrent: 4, minStartGapMs: 100 })
+const acquireLcSlot = (id, start) => lcRequestPacer.acquire(id, start)
+const releaseLcSlot = (id) => lcRequestPacer.release(id)
 let gamesPlusMediaGateRegistered = false
 // Request ids already let through, so a redirect of an allowed Free image
 // (attachment URL -> data/ CDN URL, which onBeforeRequest sees again under the
@@ -368,28 +373,39 @@ function registerGamesPlusMediaGate() {
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['*://lewdcorner.com/*', '*://*.lewdcorner.com/*'] },
     (details, callback) => {
-      countLcRequest('seen')
-      if (details.resourceType === 'mainFrame' || allowedLcRequestIds.has(details.id)) {
+      if (details.resourceType === 'mainFrame') {
         callback({})
         return
       }
+      // A redirect hop of a request that already holds a slot carries on.
+      if (allowedLcRequestIds.has(details.id)) {
+        callback({})
+        return
+      }
+      countLcRequest('seen')
       isLcMediaAllowed(details.url)
         .then((allowed) => {
-          if (!allowed) countLcRequest('blocked')
-          if (allowed) {
-            allowedLcRequestIds.add(details.id)
-            // Ids are per-request and never reused; keep the set from growing
-            // without bound over a long session.
-            if (allowedLcRequestIds.size > 5000) allowedLcRequestIds.clear()
-            callback({})
-          } else {
+          if (!allowed) {
+            countLcRequest('blocked')
             callback({ cancel: true })
+            return
           }
+          allowedLcRequestIds.add(details.id)
+          // Ids are per-request and never reused; keep the set from growing
+          // without bound over a long session.
+          if (allowedLcRequestIds.size > 5000) allowedLcRequestIds.clear()
+          acquireLcSlot(details.id, () => callback({}))
         })
         .catch(() => callback({ cancel: true }))
     },
   )
+  // Slots are released when the request ends however it ends. Matched on
+  // every URL: a LewdCorner request can be redirected off lewdcorner.com and
+  // finish there. Nothing else listens on the default session's events.
+  session.defaultSession.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => releaseLcSlot(details.id))
+  session.defaultSession.webRequest.onErrorOccurred({ urls: ['*://*/*'] }, (details) => releaseLcSlot(details.id))
 }
+
 
 // lewdcorner.com requests from the app windows, summed per minute into
 // atlas.log. Users have asked whether the client is what gets them rate
@@ -413,25 +429,21 @@ function countLcRequest(kind) {
   lcRequestCountTimer.unref?.()
 }
 
-// When games+ access goes away the images it unlocked may still be in each
-// window's in-renderer memory cache, which repaints without a request the gate
-// would see. Reloading the open app windows drops that cache. The HTTP disk
-// cache is NOT cleared: Electron's webRequest sits in front of it, so a cached
-// games+ image is still refused by the gate, while clearing it would make every
-// allowed image download from lewdcorner.com again. The window the change was
-// made from (Settings) keeps its state; it shows no game art.
+// When games+ access goes away, open windows refetch their lists and game data
+// (the same broadcast a Metadata settings change sends). The refetched data no
+// longer carries games+ LewdCorner URLs, so those images leave the screen, and
+// the network gate refuses any request for one, cached or not: webRequest sits
+// in front of Chromium's HTTP cache. Reloading the windows was tried and made
+// the client unresponsive for the length of a full app start, and wiping the
+// cache made every allowed image download from lewdcorner.com again.
 function purgeGamesPlusMediaFromWindows() {
   allowedLcRequestIds.clear()
-  BrowserWindow.getAllWindows().forEach((win) => {
-    if (win.isDestroyed() || win === settingsWindow) return
-    if (win.webContents.session !== session.defaultSession) return
-    win.webContents.reload()
-  })
+  refreshWindowsForGamesPlusAccess()
 }
 
-// Access came back (tier verified, setting on): Browse was fetched without
-// games+ rows, so ask open windows to refetch their lists. Same broadcast a
-// Metadata settings change sends; no reload, so cached art is reused.
+// Ask open windows to refetch their lists after games+ access changed either
+// way: Browse rows and the banner chains of library titles both depend on it.
+// Same broadcast a Metadata settings change sends; no reload.
 function refreshWindowsForGamesPlusAccess() {
   BrowserWindow.getAllWindows().forEach((win) => {
     if (!win.isDestroyed()) win.webContents.send('metadata-changed', appConfig?.Metadata || {})

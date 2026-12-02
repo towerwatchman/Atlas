@@ -214,22 +214,25 @@ describe('network gate wiring', () => {
     expect(proto).toContain('isLocalMediaAllowed(')
   })
 
-  it('repaints windows on the off edge without wiping the HTTP cache', () => {
+  it('the off edge refetches window data instead of reloading or wiping the cache', () => {
     const main = read('electron/main.js')
     const purge = main.slice(main.indexOf('function purgeGamesPlusMediaFromWindows'), main.indexOf('function refreshWindowsForGamesPlusAccess'))
-    // The gate sits in front of the HTTP cache, so wiping it only re-downloads
-    // every allowed image from lewdcorner.com.
+    // Reloading froze the client for a full app start; wiping the cache made
+    // every allowed image download from lewdcorner.com again.
     expect(purge).not.toContain('clearCache')
-    expect(purge).toContain('win.webContents.reload()')
+    expect(purge).not.toMatch(/\.reload/)
+    expect(purge).toContain('refreshWindowsForGamesPlusAccess()')
+    // The settings save no longer sends a second refresh of its own.
+    expect(read('electron/ipc/settings.js')).not.toContain('gamesPlusChanged')
   })
 
-  it('a re-login re-verifies the tier instead of reloading every window', () => {
+  it('routes every allowed lewdcorner.com request through the pacer, freed on any end', () => {
     const main = read('electron/main.js')
-    const listener = main.slice(main.indexOf('accountStore.onGamesPlusAccessChange('))
-    const body = listener.slice(0, listener.indexOf('// Dev-only tier log'))
-    expect(body).toMatch(/if \(hasAccess\) \{\s*refreshWindowsForGamesPlusAccess\(\)/)
-    expect(body).toMatch(/if \(reason === 'session'\) \{\s*accountStore\.verifyLcTier\(\)/)
-    expect(body).toContain('if (!accountStore.hasGamesPlusAccess()) purgeGamesPlusMediaFromWindows()')
+    expect(main).toContain('createLcRequestPacer({ maxConcurrent: 4, minStartGapMs: 100 })')
+    const gateFn = main.slice(main.indexOf('function registerGamesPlusMediaGate'), main.indexOf('// lewdcorner.com requests from the app windows, summed'))
+    expect(gateFn).toContain('acquireLcSlot(details.id, () => callback({}))')
+    expect(gateFn).toMatch(/onCompleted\(\{ urls: \['\*:\/\/\*\/\*'\] \}, \(details\) => releaseLcSlot\(details\.id\)\)/)
+    expect(gateFn).toMatch(/onErrorOccurred\(\{ urls: \['\*:\/\/\*\/\*'\] \}, \(details\) => releaseLcSlot\(details\.id\)\)/)
   })
 
   it('logs lewdcorner.com request counts per minute', () => {
