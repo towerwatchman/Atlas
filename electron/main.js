@@ -368,12 +368,14 @@ function registerGamesPlusMediaGate() {
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['*://lewdcorner.com/*', '*://*.lewdcorner.com/*'] },
     (details, callback) => {
+      countLcRequest('seen')
       if (details.resourceType === 'mainFrame' || allowedLcRequestIds.has(details.id)) {
         callback({})
         return
       }
       isLcMediaAllowed(details.url)
         .then((allowed) => {
+          if (!allowed) countLcRequest('blocked')
           if (allowed) {
             allowedLcRequestIds.add(details.id)
             // Ids are per-request and never reused; keep the set from growing
@@ -389,26 +391,72 @@ function registerGamesPlusMediaGate() {
   )
 }
 
-// When games+ access goes away (setting off, logout, tier drop) the images it
-// unlocked may still be in Chromium's HTTP cache and in each window's memory
-// cache, and both can repaint them without a request the gate would see.
-// Clear the HTTP cache and reload the open app windows so they come back with
-// only what is allowed. The window the change was made from (Settings) keeps
-// its state; it shows no game art.
+// lewdcorner.com requests from the app windows, summed per minute into
+// atlas.log. Users have asked whether the client is what gets them rate
+// limited; this answers it from their own log instead of a guess. Silent in
+// a minute with no LewdCorner traffic.
+const lcRequestCounts = { seen: 0, blocked: 0 }
+let lcRequestCountTimer = null
+function countLcRequest(kind) {
+  lcRequestCounts[kind] += 1
+  if (lcRequestCountTimer) return
+  lcRequestCountTimer = setTimeout(() => {
+    lcRequestCountTimer = null
+    appLog.write('lc-traffic', {
+      windowSeconds: 60,
+      requests: lcRequestCounts.seen,
+      blockedByGamesPlusGate: lcRequestCounts.blocked,
+    })
+    lcRequestCounts.seen = 0
+    lcRequestCounts.blocked = 0
+  }, 60 * 1000)
+  lcRequestCountTimer.unref?.()
+}
+
+// When games+ access goes away the images it unlocked may still be in each
+// window's in-renderer memory cache, which repaints without a request the gate
+// would see. Reloading the open app windows drops that cache. The HTTP disk
+// cache is NOT cleared: Electron's webRequest sits in front of it, so a cached
+// games+ image is still refused by the gate, while clearing it would make every
+// allowed image download from lewdcorner.com again. The window the change was
+// made from (Settings) keeps its state; it shows no game art.
 function purgeGamesPlusMediaFromWindows() {
   allowedLcRequestIds.clear()
-  session.defaultSession.clearCache()
-    .catch((err) => console.warn('games+ gate: cache clear failed:', err.message))
-    .finally(() => {
-      BrowserWindow.getAllWindows().forEach((win) => {
-        if (win.isDestroyed() || win === settingsWindow) return
-        if (win.webContents.session !== session.defaultSession) return
-        win.webContents.reloadIgnoringCache()
-      })
-    })
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (win.isDestroyed() || win === settingsWindow) return
+    if (win.webContents.session !== session.defaultSession) return
+    win.webContents.reload()
+  })
 }
-accountStore.onGamesPlusAccessChange((hasAccess) => {
-  if (!hasAccess) purgeGamesPlusMediaFromWindows()
+
+// Access came back (tier verified, setting on): Browse was fetched without
+// games+ rows, so ask open windows to refetch their lists. Same broadcast a
+// Metadata settings change sends; no reload, so cached art is reused.
+function refreshWindowsForGamesPlusAccess() {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) win.webContents.send('metadata-changed', appConfig?.Metadata || {})
+  })
+}
+
+accountStore.onGamesPlusAccessChange((hasAccess, reason) => {
+  if (hasAccess) {
+    refreshWindowsForGamesPlusAccess()
+    return
+  }
+  // A re-login (or cookie reload) clears the tier until it is checked again,
+  // which used to reload every window mid-startup for nothing. The gate is
+  // already refusing games+ requests at this point; only the repaint of
+  // already-shown images waits for the re-check, and happens if it does not
+  // restore access. One shared scrape (verifyLcTier joins any in flight).
+  if (reason === 'session') {
+    accountStore.verifyLcTier()
+      .catch(() => null)
+      .finally(() => {
+        if (!accountStore.hasGamesPlusAccess()) purgeGamesPlusMediaFromWindows()
+      })
+    return
+  }
+  purgeGamesPlusMediaFromWindows()
 })
 
 // Dev-only tier log; never fires in a shipped build.

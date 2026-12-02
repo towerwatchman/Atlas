@@ -212,7 +212,32 @@ describe('network gate wiring', () => {
     expect(main).toMatch(/registerMediaAuthHeaders\(\)\s*\n\s*registerGamesPlusMediaGate\(\)/)
     const proto = main.slice(main.indexOf("protocol.handle('atlas-media'"), main.indexOf('initializeDatabase(dataDir)'))
     expect(proto).toContain('isLocalMediaAllowed(')
-    expect(main).toMatch(/onGamesPlusAccessChange\(\(hasAccess\) => \{\s*\n\s*if \(!hasAccess\) purgeGamesPlusMediaFromWindows\(\)/)
+  })
+
+  it('repaints windows on the off edge without wiping the HTTP cache', () => {
+    const main = read('electron/main.js')
+    const purge = main.slice(main.indexOf('function purgeGamesPlusMediaFromWindows'), main.indexOf('function refreshWindowsForGamesPlusAccess'))
+    // The gate sits in front of the HTTP cache, so wiping it only re-downloads
+    // every allowed image from lewdcorner.com.
+    expect(purge).not.toContain('clearCache')
+    expect(purge).toContain('win.webContents.reload()')
+  })
+
+  it('a re-login re-verifies the tier instead of reloading every window', () => {
+    const main = read('electron/main.js')
+    const listener = main.slice(main.indexOf('accountStore.onGamesPlusAccessChange('))
+    const body = listener.slice(0, listener.indexOf('// Dev-only tier log'))
+    expect(body).toMatch(/if \(hasAccess\) \{\s*refreshWindowsForGamesPlusAccess\(\)/)
+    expect(body).toMatch(/if \(reason === 'session'\) \{\s*accountStore\.verifyLcTier\(\)/)
+    expect(body).toContain('if (!accountStore.hasGamesPlusAccess()) purgeGamesPlusMediaFromWindows()')
+  })
+
+  it('logs lewdcorner.com request counts per minute', () => {
+    const main = read('electron/main.js')
+    const gateFn = main.slice(main.indexOf('function registerGamesPlusMediaGate'), main.indexOf('function purgeGamesPlusMediaFromWindows'))
+    expect(gateFn).toContain("countLcRequest('seen')")
+    expect(gateFn).toContain("countLcRequest('blocked')")
+    expect(main).toContain("appLog.write('lc-traffic'")
   })
 
   it('every axios image download asks the gate first', () => {
@@ -232,6 +257,34 @@ describe('accountStore.hasGamesPlusAccess', () => {
     // No account was loaded in this test, so the tier is unknown.
     expect(accountStore.getLcUserTier()).toBeNull()
     expect(accountStore.hasGamesPlusAccess()).toBe(false)
+  })
+})
+
+describe('accountStore access-change reasons and tier-check sharing', () => {
+  const src = () => fs.readFileSync(path.join(__dirname, '..', 'electron/accounts/accountStore.js'), 'utf8')
+
+  it('tags each off edge with why it happened', () => {
+    const s = src()
+    expect(s).toContain("emitGamesPlusAccessIfChanged('setting')")
+    expect(s).toContain("rebuildCookieCache('account-removed')")
+    expect(s).toContain("emitGamesPlusAccessIfChanged('tier-check')")
+    expect(s).toContain("rebuildCookieCache('tier-check')")
+    expect(s).toMatch(/listener\(now, reason\)/)
+  })
+
+  it('non-forced tier checks join the one in flight', async () => {
+    vi.restoreAllMocks()
+    // No account is loaded, so each check resolves without network; what is
+    // asserted is that concurrent non-forced calls share one promise.
+    const first = accountStore.verifyLcTier()
+    const second = accountStore.verifyLcTier()
+    expect(second).toBe(first)
+    const forced = accountStore.verifyLcTier({ force: true })
+    expect(forced).not.toBe(first)
+    await Promise.all([first, forced])
+    const later = accountStore.verifyLcTier()
+    expect(later).not.toBe(first)
+    await later
   })
 })
 

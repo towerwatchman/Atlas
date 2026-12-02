@@ -97,7 +97,10 @@ function persist() {
   }
 }
 
-function rebuildCookieCache() {
+// `reason` travels to the games+ access listeners (see
+// emitGamesPlusAccessIfChanged): a rebuild after a re-login only clears the
+// tier until it is re-verified, which must not be treated like a logout.
+function rebuildCookieCache(reason = 'session') {
   for (const site of Object.keys(SITES)) {
     cookieHeaderCache[site] = ''
   }
@@ -114,7 +117,7 @@ function rebuildCookieCache() {
     const secret = readSecret(lcEntry)
     if (secret && secret.tier) lcTierCache = secret.tier
   }
-  emitGamesPlusAccessIfChanged()
+  emitGamesPlusAccessIfChanged(reason)
 }
 
 function init(dataDir, lewdcornerConfig) {
@@ -172,7 +175,7 @@ let gamesPlusEnabled = true
 // hand-edited 'false' string must still switch it off.
 function setGamesPlusEnabled(enabled) {
   gamesPlusEnabled = enabled !== false && enabled !== 'false'
-  emitGamesPlusAccessIfChanged()
+  emitGamesPlusAccessIfChanged('setting')
 }
 
 // The one gate for games+ (non-Free LewdCorner) content: a signed-in LC
@@ -187,8 +190,14 @@ function hasGamesPlusAccess() {
 }
 
 // Access flips on login, logout, a tier check or the setting. Listeners (the
-// main process's network gate) need the off edge to purge images already
-// cached in open windows, so every place that can change one input reports.
+// main process's network gate) need the off edge to clear images already shown
+// in open windows, so every place that can change one input reports, with why:
+//   'setting'         the user switched "Show Games+ content"
+//   'account-removed' the LewdCorner account was removed
+//   'tier-check'      a tier scrape finished
+//   'session'         cookies were (re)loaded; after a re-login the tier is
+//                     null until the next tier check, so this off edge is
+//                     usually transient
 const gamesPlusListeners = new Set()
 let lastGamesPlusAccess = false
 
@@ -197,13 +206,13 @@ function onGamesPlusAccessChange(listener) {
   return () => gamesPlusListeners.delete(listener)
 }
 
-function emitGamesPlusAccessIfChanged() {
+function emitGamesPlusAccessIfChanged(reason = 'session') {
   const now = hasGamesPlusAccess()
   if (now === lastGamesPlusAccess) return
   lastGamesPlusAccess = now
   for (const listener of gamesPlusListeners) {
     try {
-      listener(now)
+      listener(now, reason)
     } catch (err) {
       console.warn('accountStore: games+ access listener failed:', err.message)
     }
@@ -327,10 +336,10 @@ function removeAccount(site) {
   if (store[site]) {
     delete store[site]
     persist()
-    rebuildCookieCache()
+    rebuildCookieCache('account-removed')
   }
   cookieHeaderCache[site] = ''
-  emitGamesPlusAccessIfChanged()
+  emitGamesPlusAccessIfChanged('account-removed')
   return { ok: true }
 }
 
@@ -401,7 +410,21 @@ async function refreshAllAccounts() {
 // shop-page traffic to at most one scrape per window no matter how often the
 // client is opened; re-linking the account passes force so a reconnect always
 // re-scrapes immediately.
-async function verifyLcTier({ force = false } = {}) {
+// Non-forced checks join whatever scrape is already running. Startup chains
+// one after the cookie refresh, a new login forces one, and the games+ access
+// listener asks for one after a re-login; without this they ran side by side
+// and scraped LewdCorner two or three times for one answer. A forced check
+// always starts its own scrape and becomes the one others join.
+let lcTierCheckInFlight = null
+function verifyLcTier({ force = false } = {}) {
+  if (lcTierCheckInFlight && !force) return lcTierCheckInFlight
+  const run = verifyLcTierNow({ force })
+    .finally(() => { if (lcTierCheckInFlight === run) lcTierCheckInFlight = null })
+  lcTierCheckInFlight = run
+  return run
+}
+
+async function verifyLcTierNow({ force = false } = {}) {
   const entry = store.lewdcorner
   if (!entry) return { ok: false, error: 'No account configured.' }
 
@@ -427,7 +450,7 @@ async function verifyLcTier({ force = false } = {}) {
 
   // Update the in-memory cache.
   lcTierCache = lcTier
-  emitGamesPlusAccessIfChanged()
+  emitGamesPlusAccessIfChanged('tier-check')
 
   // Re-read the live entry before persisting. verifyLcTier can run concurrently
   // with ensureFreshCookies / removeAccount (main.js launches both at startup
@@ -451,7 +474,7 @@ async function verifyLcTier({ force = false } = {}) {
     updatedAt: liveEntry.updatedAt,
   }
   persist()
-  rebuildCookieCache()
+  rebuildCookieCache('tier-check')
 
   return { ok: true, tier: lcTier }
 }
