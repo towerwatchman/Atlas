@@ -93,7 +93,7 @@ const {
   deleteBanner, deletePreviews,
 } = require('./db/media')
 const { isLcMediaAllowed, isLocalMediaAllowed } = require('./db/gamesPlusGate')
-const { createLcRequestPacer } = require('./lcRequestPacer')
+const { createLcRequestPacer, createLcCacheMemo } = require('./lcRequestPacer')
 
 const {
   searchAtlas, searchAtlasByF95Id, findF95Id, GetAtlasIDbyRecord,
@@ -351,6 +351,11 @@ function registerLewdCornerMediaHeaders() {
 const lcRequestPacer = createLcRequestPacer({ maxConcurrent: 4, minStartGapMs: 100 })
 const acquireLcSlot = (id, start) => lcRequestPacer.acquire(id, start)
 const releaseLcSlot = (id) => lcRequestPacer.release(id)
+// URLs the HTTP cache answers for skip the pacer; why is in lcRequestPacer.js.
+const lcCacheMemo = createLcCacheMemo()
+// Request id -> URL as requested, so a completion (whose url is the last
+// redirect hop) is recorded against the URL the next request will ask for.
+const lcRequestUrls = new Map()
 let gamesPlusMediaGateRegistered = false
 // Request ids already let through, so a redirect of an allowed Free image
 // (attachment URL -> data/ CDN URL, which onBeforeRequest sees again under the
@@ -394,6 +399,12 @@ function registerGamesPlusMediaGate() {
           // Ids are per-request and never reused; keep the set from growing
           // without bound over a long session.
           if (allowedLcRequestIds.size > 5000) allowedLcRequestIds.clear()
+          if (lcRequestUrls.size > 5000) lcRequestUrls.clear()
+          lcRequestUrls.set(details.id, details.url)
+          if (lcCacheMemo.has(details.url)) {
+            callback({})
+            return
+          }
           acquireLcSlot(details.id, () => callback({}))
         })
         .catch(() => callback({ cancel: true }))
@@ -402,8 +413,18 @@ function registerGamesPlusMediaGate() {
   // Slots are released when the request ends however it ends. Matched on
   // every URL: a LewdCorner request can be redirected off lewdcorner.com and
   // finish there. Nothing else listens on the default session's events.
-  session.defaultSession.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => releaseLcSlot(details.id))
-  session.defaultSession.webRequest.onErrorOccurred({ urls: ['*://*/*'] }, (details) => releaseLcSlot(details.id))
+  session.defaultSession.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => {
+    releaseLcSlot(details.id)
+    const requestedUrl = lcRequestUrls.get(details.id)
+    if (!requestedUrl) return
+    lcRequestUrls.delete(details.id)
+    lcCacheMemo.record(requestedUrl, details)
+    if (details.fromCache) countLcRequest('fromCache')
+  })
+  session.defaultSession.webRequest.onErrorOccurred({ urls: ['*://*/*'] }, (details) => {
+    releaseLcSlot(details.id)
+    lcRequestUrls.delete(details.id)
+  })
 }
 
 
@@ -411,7 +432,7 @@ function registerGamesPlusMediaGate() {
 // atlas.log. Users have asked whether the client is what gets them rate
 // limited; this answers it from their own log instead of a guess. Silent in
 // a minute with no LewdCorner traffic.
-const lcRequestCounts = { seen: 0, blocked: 0 }
+const lcRequestCounts = { seen: 0, blocked: 0, fromCache: 0 }
 let lcRequestCountTimer = null
 function countLcRequest(kind) {
   lcRequestCounts[kind] += 1
@@ -422,9 +443,12 @@ function countLcRequest(kind) {
       windowSeconds: 60,
       requests: lcRequestCounts.seen,
       blockedByGamesPlusGate: lcRequestCounts.blocked,
+      // Answered by Chromium's cache, so never reached lewdcorner.com.
+      servedFromCache: lcRequestCounts.fromCache,
     })
     lcRequestCounts.seen = 0
     lcRequestCounts.blocked = 0
+    lcRequestCounts.fromCache = 0
   }, 60 * 1000)
   lcRequestCountTimer.unref?.()
 }

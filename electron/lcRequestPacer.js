@@ -67,4 +67,57 @@ function createLcRequestPacer({
   }
 }
 
-module.exports = { createLcRequestPacer }
+// The webRequest hooks the pacer hangs off run BEFORE Chromium's HTTP cache,
+// so without this every cached image waited its turn too and a Browse page
+// already seen crawled back in like a fresh download. The memo remembers, per
+// requested URL, whether its last load came from the cache or may be kept
+// there, and the gate lets a remembered URL skip the queue. It corrects
+// itself: a remembered URL that turns out to go back to the network
+// uncacheably is forgotten and paced from then on.
+//
+// A redirected request (attachment URL -> data/ file) is remembered only when
+// it came from cache: the redirect hop itself may not be cacheable even when
+// the file it lands on is.
+function createLcCacheMemo({ max = 5000 } = {}) {
+  const urls = new Set()
+
+  const header = (headers, name) => {
+    for (const [key, value] of Object.entries(headers || {})) {
+      if (key.toLowerCase() === name) return [].concat(value).join(', ').toLowerCase()
+    }
+    return ''
+  }
+
+  // Fresh-without-asking per Chromium: an explicit lifetime, or a
+  // Last-Modified it may use for heuristic freshness. ETag alone means a
+  // conditional request every time, which is network traffic worth pacing.
+  const mayServeFromCache = (headers) => {
+    const cacheControl = header(headers, 'cache-control')
+    if (/no-store|no-cache|max-age=0\b/.test(cacheControl)) return false
+    if (/max-age=\d+/.test(cacheControl)) return true
+    return Boolean(header(headers, 'expires') || header(headers, 'last-modified'))
+  }
+
+  // `details` is webRequest's onCompleted payload for the request that was
+  // made for `requestedUrl`.
+  function record(requestedUrl, details) {
+    const redirected = details.url && details.url !== requestedUrl
+    const cached = details.fromCache === true
+      || (!redirected && details.statusCode >= 200 && details.statusCode < 300
+        && mayServeFromCache(details.responseHeaders))
+    if (!cached) {
+      urls.delete(requestedUrl)
+      return
+    }
+    if (urls.size >= max) urls.clear()
+    urls.add(requestedUrl)
+  }
+
+  return {
+    has: (url) => urls.has(url),
+    record,
+    get size() { return urls.size },
+  }
+}
+
+module.exports = { createLcRequestPacer, createLcCacheMemo }

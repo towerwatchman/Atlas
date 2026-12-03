@@ -60,3 +60,61 @@ describe('lcRequestPacer', () => {
     expect(pacer.activeCount).toBe(1)
   })
 })
+
+// Chromium's webRequest hooks run before its HTTP cache, so paced cache hits
+// crawl in like fresh downloads. The memo remembers which URLs come back from
+// (or may be kept in) the cache, so a repeat of one skips the queue.
+describe('lcCacheMemo', () => {
+  const { createLcCacheMemo } = require('../electron/lcRequestPacer.js')
+  const IMG = 'https://lewdcorner.com/data/attachments/722/722808-x.jpg?hash=a'
+  const done = (over = {}) => ({ url: IMG, statusCode: 200, fromCache: false, responseHeaders: {}, ...over })
+
+  it('remembers a URL served from cache', () => {
+    const memo = createLcCacheMemo()
+    expect(memo.has(IMG)).toBe(false)
+    memo.record(IMG, done({ fromCache: true }))
+    expect(memo.has(IMG)).toBe(true)
+  })
+
+  it('remembers a network response Chromium may cache, whatever the header case', () => {
+    const memo = createLcCacheMemo()
+    memo.record(IMG, done({ responseHeaders: { 'Cache-Control': ['public, max-age=2592000'] } }))
+    expect(memo.has(IMG)).toBe(true)
+    const viaDate = createLcCacheMemo()
+    viaDate.record(IMG, done({ responseHeaders: { 'last-modified': ['Tue, 01 Dec 2026 00:00:00 GMT'] } }))
+    expect(viaDate.has(IMG)).toBe(true)
+  })
+
+  it('does not remember responses that must go back to the server', () => {
+    for (const cc of ['no-store', 'no-cache', 'private, max-age=0']) {
+      const memo = createLcCacheMemo()
+      memo.record(IMG, done({ responseHeaders: { 'cache-control': [cc], 'last-modified': ['x'] } }))
+      expect(memo.has(IMG)).toBe(false)
+    }
+    const notOk = createLcCacheMemo()
+    notOk.record(IMG, done({ statusCode: 403, responseHeaders: { 'cache-control': ['max-age=60'] } }))
+    expect(notOk.has(IMG)).toBe(false)
+  })
+
+  it('forgets a URL that went to the network uncacheably after all', () => {
+    const memo = createLcCacheMemo()
+    memo.record(IMG, done({ fromCache: true }))
+    memo.record(IMG, done({ responseHeaders: { 'cache-control': ['no-cache'] } }))
+    expect(memo.has(IMG)).toBe(false)
+  })
+
+  it('trusts a redirected request only when it came from cache', () => {
+    const memo = createLcCacheMemo()
+    const hop = 'https://lewdcorner.com/data/lc/real.jpg'
+    memo.record(IMG, done({ url: hop, responseHeaders: { 'cache-control': ['max-age=60'] } }))
+    expect(memo.has(IMG)).toBe(false)
+    memo.record(IMG, done({ url: hop, fromCache: true }))
+    expect(memo.has(IMG)).toBe(true)
+  })
+
+  it('stays bounded', () => {
+    const memo = createLcCacheMemo({ max: 3 })
+    for (let i = 0; i < 10; i++) memo.record(`${IMG}${i}`, done({ url: `${IMG}${i}`, fromCache: true }))
+    expect(memo.size).toBeLessThanOrEqual(3)
+  })
+})

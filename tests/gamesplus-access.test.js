@@ -231,8 +231,22 @@ describe('network gate wiring', () => {
     expect(main).toContain('createLcRequestPacer({ maxConcurrent: 4, minStartGapMs: 100 })')
     const gateFn = main.slice(main.indexOf('function registerGamesPlusMediaGate'), main.indexOf('// lewdcorner.com requests from the app windows, summed'))
     expect(gateFn).toContain('acquireLcSlot(details.id, () => callback({}))')
-    expect(gateFn).toMatch(/onCompleted\(\{ urls: \['\*:\/\/\*\/\*'\] \}, \(details\) => releaseLcSlot\(details\.id\)\)/)
-    expect(gateFn).toMatch(/onErrorOccurred\(\{ urls: \['\*:\/\/\*\/\*'\] \}, \(details\) => releaseLcSlot\(details\.id\)\)/)
+    expect(gateFn).toMatch(/onCompleted\(\{ urls: \['\*:\/\/\*\/\*'\] \}, \(details\) => \{\s+releaseLcSlot\(details\.id\)/)
+    expect(gateFn).toMatch(/onErrorOccurred\(\{ urls: \['\*:\/\/\*\/\*'\] \}, \(details\) => \{\s+releaseLcSlot\(details\.id\)/)
+  })
+
+  it('lets a URL the cache answers skip the pacer, after the gate has allowed it', () => {
+    // The hooks run before Chromium's cache: paced cache hits crawled back in
+    // like fresh downloads when returning to a Browse page.
+    const main = read('electron/main.js')
+    const gateFn = main.slice(main.indexOf('function registerGamesPlusMediaGate'), main.indexOf('// lewdcorner.com requests from the app windows, summed'))
+    const allowedAt = gateFn.indexOf('allowedLcRequestIds.add(details.id)')
+    const skipAt = gateFn.indexOf('if (lcCacheMemo.has(details.url))')
+    expect(allowedAt).toBeGreaterThan(gateFn.indexOf("callback({ cancel: true })"))
+    expect(skipAt).toBeGreaterThan(allowedAt)
+    expect(skipAt).toBeLessThan(gateFn.indexOf('acquireLcSlot(details.id'))
+    expect(gateFn).toContain('lcCacheMemo.record(requestedUrl, details)')
+    expect(main).toContain('servedFromCache: lcRequestCounts.fromCache')
   })
 
   it('logs lewdcorner.com request counts per minute', () => {
