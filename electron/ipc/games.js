@@ -17,6 +17,7 @@ const { getSteamIDbyRecord } = require('../db/steam')
 const { getGogIDbyRecord, addGogMapping } = require('../db/gog')
 const { fetchAndStoreGogData } = require('../scanners/gogscanner')
 const { applyMediaSources } = require('../db/mediaSources')
+const { withholdLcMediaCandidates, withholdLcDetails } = require('../db/gamesPlusGate')
 const { calculatePathSize } = require('../pathSize')
 const { runDatabaseAudit, getInvalidMappingCount } = require('../db/audit')
 const { getCatalogIndexStatus, rebuildCatalogIndex, isRebuildInFlight, advanceWatermark, LAST_TRACKED_ATLAS_ID_KEY } = require('../db/catalogIndex')
@@ -322,8 +323,12 @@ function registerGamesHandlers(ctx) {
     const sourceOrder = getMetadataSourceOrder()
     const list = Array.isArray(data) ? data : [data]
     const exists = await Promise.all(list.map(bannerFileExists))
-    if (Array.isArray(data)) return data.map((g, i) => applyMediaSources(g, { sourceOrder, bannerFileExists: exists[i] }))
-    return applyMediaSources(data, { sourceOrder, bannerFileExists: exists[0] })
+    // Then drop games+ LewdCorner art, thread link and details for users
+    // without games+ access.
+    const resolve = (g, i) =>
+      withholdLcDetails(withholdLcMediaCandidates(applyMediaSources(g, { sourceOrder, bannerFileExists: exists[i] })))
+    if (Array.isArray(data)) return data.map(resolve)
+    return resolve(data, 0)
   }
 
   ipcMain.handle('add-game', async (event, game) => {

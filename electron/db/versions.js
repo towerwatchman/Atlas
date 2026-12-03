@@ -15,8 +15,7 @@ const {
   unionColumnsForSearchFieldIds, normalizeSearchFieldIds,
 } = require('./searchFields')
 const { extractUrlId } = require('./urlIdExtractor')
-const { getLcUserTier } = require('../accounts/accountStore')
-const { getGamesPlusCatalogGuard } = require('../config/runtimeConfig')
+const { hasGamesPlusAccess } = require('../accounts/accountStore')
 const { normalizeTagText, normalizeTagList } = require('./tagTokens')
 const { tokenPredicate, tagColumnExpr, stripSpaces, escapeLike } = require('./tagFilterSql')
 const { buildBlacklistExclusionSql } = require('./blacklistSql')
@@ -1458,14 +1457,14 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     // rescrape fills the tier in.
     //
     // Not-logged-in (getLcUserTier returns null) is treated the same as Standard:
-    // an unauthenticated user must not see members-only content.
-    if (getLcUserTier() !== 'VIP') {
-      filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free')`);
-    }
-    // Same shape as the index guard: keep a games+ LC title when it is also
-    // reachable elsewhere. An atlas tile can carry its Steam link only in JSON.
-    if (getGamesPlusCatalogGuard()) {
-      filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL OR catalog.external_ids LIKE '%"steam_appid"%' OR catalog.external_ids LIKE '%"steam_appids"%' OR catalog.external_ids LIKE '%"steam_id"%' OR catalog.external_ids LIKE '%"steamAppId"%' OR catalog.external_ids LIKE '%"steamId"%' OR catalog.siteUrl LIKE '%store.steampowered.com/app/%')`);
+    // an unauthenticated user must not see members-only content. A Plus user
+    // who switched "Show Games+ content" off gets the same view.
+    //
+    // A title also listed on F95, Steam or GOG is not Games+ content and stays
+    // listed, as on the index path; its LC link and art are stripped later
+    // (gamesPlusGate withholdLcDetails / withholdLcMediaCandidates).
+    if (!hasGamesPlusAccess()) {
+      filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL)`);
     }
     const toArray = (value) => {
       if (Array.isArray(value)) return value.filter((item) => item !== undefined && item !== null && String(item).trim() !== '').map(String);
@@ -1567,6 +1566,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
         OR catalog.external_ids LIKE '%"steam_id"%'
         OR catalog.siteUrl LIKE '%store.steampowered.com/app/%'
       )`);
+    } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
+      // Same as the index path: a Steam/GOG title listed despite a Games+ LC
+      // thread keeps source 'lewdcorner', but this filter shows Free threads only.
+      filterWhereParts.push(`catalog.source = ? AND catalog.lewdcornerTier = 'Free'`);
+      filterParams.push(browseSource);
     } else if (['f95', 'lewdcorner', 'atlas'].includes(browseSource)) {
       filterWhereParts.push('catalog.source = ?');
       filterParams.push(browseSource);

@@ -82,31 +82,43 @@ test('ticking it saves Resolve.manualResolve: true without losing showWindow', a
   expect(saved?.Resolve.showWindow).toBe(true)
 })
 
-test('the catalog guard checkbox sits in the LewdCorner card', async () => {
+// "Show Games+ content" sits on the LewdCorner card whenever a login is
+// present, and is only switchable (and only ticked) for a Plus account.
+const withLcAccount = (tier) => {
+  window.electronAPI.listAccounts = async () => [{ site: 'lewdcorner', connected: true, username: 'u' }]
+  window.electronAPI.getLcUserTier = async () => ({ tier })
+}
+
+test('the games+ checkbox is absent without a LewdCorner login', async () => {
   await renderSettled(<Accounts />)
-  const checkbox = screen.getByLabelText('Block Games+ titles from catalog')
-  const lcCard = screen.getByText('LewdCorner')
-  const steamHeading = screen.getByText('Steam library')
-  expect(lcCard.compareDocumentPosition(checkbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(checkbox.compareDocumentPosition(steamHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByLabelText(/show games\+ content/i)).toBeNull()
 })
 
-test('the catalog guard is checked on a fresh config', async () => {
+test('a Standard account sees the games+ checkbox unticked and disabled', async () => {
+  withLcAccount('Free')
   await renderSettled(<Accounts />)
-  expect(screen.getByLabelText('Block Games+ titles from catalog').checked).toBe(true)
+  const box = screen.getByLabelText(/show games\+ content/i)
+  expect(box.checked).toBe(false)
+  expect(box.disabled).toBe(true)
 })
 
-test('the catalog guard is unchecked when stored off', async () => {
-  storedConfig = { Resolve: { showWindow: true }, Catalog: { blockGamesPlusFromCatalog: false } }
+test('a Plus account sees the games+ checkbox unticked by default (opt-in), and ticking saves it', async () => {
+  withLcAccount('VIP')
   await renderSettled(<Accounts />)
-  expect(screen.getByLabelText('Block Games+ titles from catalog').checked).toBe(false)
-})
-
-test('toggling the catalog guard saves it without losing Resolve values', async () => {
-  await renderSettled(<Accounts />)
-  await act(async () => {
-    fireEvent.click(screen.getByLabelText('Block Games+ titles from catalog'))
-  })
-  expect(saved?.Catalog.blockGamesPlusFromCatalog).toBe(false)
+  const box = screen.getByLabelText(/show games\+ content/i)
+  expect(box.checked).toBe(false)
+  expect(box.disabled).toBe(false)
+  await act(async () => { fireEvent.click(box) })
+  expect(saved?.LewdCorner.showGamesPlus).toBe(true)
   expect(saved?.Resolve.showWindow).toBe(true)
+})
+
+test('a Plus account that opted in sees the box ticked, and unticking saves it', async () => {
+  withLcAccount('VIP')
+  storedConfig = { ...storedConfig, LewdCorner: { showGamesPlus: true } }
+  await renderSettled(<Accounts />)
+  const box = screen.getByLabelText(/show games\+ content/i)
+  expect(box.checked).toBe(true)
+  await act(async () => { fireEvent.click(box) })
+  expect(saved?.LewdCorner.showGamesPlus).toBe(false)
 })

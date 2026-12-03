@@ -4,8 +4,9 @@
 //
 // Separate module beside updateLinks.js, so F95 behavior cannot regress.
 // Per-session cache keyed `lc:{id}`; updateLinks.js uses `f95:{id}`.
-// The gate runs before any thread HTML fetch. A non-Free thread is blocked:
-// no links are handed out. Only an exactly Free thread is fetched.
+// Tier gate mirrors Browse: links are offered only when the user is VIP (with
+// "Show Games+ content" on) or the thread tier is exactly 'Free'; an unknown
+// thread tier stays hidden. The gate runs before the thread is fetched.
 
 const { ipcMain } = require("electron");
 
@@ -68,20 +69,6 @@ function getThreadTier(lcId) {
   });
 }
 
-function requireSession(url) {
-  const cookieHeader = accountStore.getCookieHeaderForUrl(url) || "";
-  if (!cookieHeader) {
-    // Logged-out visitors can read the thread but the server withholds the
-    // download links, so there is nothing to fetch without a session.
-    const error = new Error(
-      "You need to be signed in to LewdCorner to see download links. Add your account in Settings.",
-    );
-    error.code = "NO_SESSION";
-    throw error;
-  }
-  return cookieHeader;
-}
-
 async function fetchThreadHtml(lcId) {
   const url = THREAD_URL.replace("{id}", encodeURIComponent(String(lcId)));
   const stages = { ensureFreshMs: 0, fetchMs: 0, windowMs: 0 };
@@ -93,7 +80,16 @@ async function fetchThreadHtml(lcId) {
     console.warn("Could not refresh LewdCorner cookies:", err.message);
   }
   stages.ensureFreshMs = Date.now() - freshStartedAt;
-  const cookieHeader = requireSession(url);
+  const cookieHeader = accountStore.getCookieHeaderForUrl(url) || "";
+  if (!cookieHeader) {
+    // Logged-out visitors can read the thread but the server withholds the
+    // download links, so there is nothing to fetch without a session.
+    const error = new Error(
+      "You need to be signed in to LewdCorner to see download links. Add your account in Settings.",
+    );
+    error.code = "NO_SESSION";
+    throw error;
+  }
   if (!fresh) {
     console.warn("LewdCorner cookies did not verify as fresh; attempting the fetch anyway");
   }
@@ -125,9 +121,9 @@ async function fetchThreadHtml(lcId) {
 }
 
 /**
- * Download links for one LC thread, blocked before any thread HTML is fetched.
- * A games+ thread is never requested, and a local DB edit cannot make the
- * server hand out links to non-members.
+ * Download links for one LC thread, filtered to what this machine can use.
+ * Tier-gated before the thread is fetched; a local DB edit unhides the row
+ * only, the server still serves a guest render to non-members.
  */
 async function getLcLinks(lcId, { force = false } = {}) {
   const key = cacheKey(lcId);
@@ -135,9 +131,18 @@ async function getLcLinks(lcId, { force = false } = {}) {
     return { ...cache.get(key).payload, cached: true };
   }
 
-  // A missing session outranks the tier gate: the user should be asked to sign
-  // in, not to upgrade. Neither check needs the thread HTML.
-  requireSession(THREAD_URL.replace("{id}", encodeURIComponent(String(lcId))));
+  // The tier gate needs only the local DB, so it runs before the thread is
+  // requested: Atlas does not fetch a games+ thread it would refuse to show.
+  // A missing session answers first, so a signed-out user is asked to sign in
+  // rather than to upgrade; fetchThreadHtml repeats the check after refreshing.
+  const threadUrl = THREAD_URL.replace("{id}", encodeURIComponent(String(lcId)));
+  if (!accountStore.getCookieHeaderForUrl(threadUrl)) {
+    const error = new Error(
+      "You need to be signed in to LewdCorner to see download links. Add your account in Settings.",
+    );
+    error.code = "NO_SESSION";
+    throw error;
+  }
   const userTier = accountStore.getLcUserTier();
   const threadTier = await getThreadTier(lcId);
   if (userTier !== "VIP" && threadTier !== "Free") {
@@ -147,13 +152,13 @@ async function getLcLinks(lcId, { force = false } = {}) {
     error.code = "TIER_RESTRICTED";
     throw error;
   }
-  // Even a Plus account is blocked for games+ titles: no thread fetch and no
-  // server links.
-  if (threadTier !== "Free") {
+  // A Plus account that switched "Show Games+ content" off is told why, rather
+  // than being asked to upgrade an account that already qualifies.
+  if (threadTier !== "Free" && !accountStore.hasGamesPlusAccess()) {
     const error = new Error(
-      "Media and links for this games+ title are blocked in Atlas.",
+      "Games+ content is turned off. Turn on \"Show Games+ content\" in Settings > Accounts to see these links.",
     );
-    error.code = "GAMES_PLUS_TEXT_ONLY";
+    error.code = "GAMES_PLUS_DISABLED";
     throw error;
   }
 
@@ -173,6 +178,7 @@ async function getLcLinks(lcId, { force = false } = {}) {
     error.code = "NOT_LOGGED_IN";
     throw error;
   }
+
 
   const selection = selectDownloadableLinks(parsed.downloads, {
     supportedHosts: SUPPORTED_HOSTS.size > 0 ? SUPPORTED_HOSTS : null,

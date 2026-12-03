@@ -27,7 +27,6 @@ import {
 } from './page/gameDetailUtils.js'
 import { buildGroupedGameLinks, gogStoreUrl } from './gameLinks.js'
 import { parseExternalIds } from './externalLinks.js'
-import { hasNonLcSource, isGamesPlusGame, isLcPreviewUrl } from '../../utils/gamesPlus.js'
 import InstallSourceModal from './page/InstallSourceModal.jsx'
 import { resolveInstallSources } from './page/installSources.js'
 import GogIcon from '../ui/GogIcon.jsx'
@@ -324,10 +323,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
             gog_id: game.gog_id || game.gog_appid,
           })
           const safeUrls = Array.isArray(urls) ? urls : []
-          // The catalog row carries raw LewdCorner URLs. With the query gated,
-          // the fallback must not inject those same URLs back into the strip.
           const snapshotPreviews = splitPreviewUrls(game.preview_urls || game.previewUrls)
-            .filter((url) => !isGamesPlusGame(game) || !isLcPreviewUrl(url))
           // Season trailers first, then the browse query result (which already
           // includes the season's screens), then the snapshot fallback.
           const merged = [...new Set([...trailerUrls, ...safeUrls, ...(safeUrls.length === 0 && trailerUrls.length === 0 ? snapshotPreviews : [])])]
@@ -350,9 +346,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
           console.warn('Failed to load record trailers:', mediaErr?.message)
         }
         const urls = await window.electronAPI.getPreviews(game.record_id)
-        const localPreviews = Array.isArray(urls)
-          ? urls.filter((url) => !isGamesPlusGame(game) || !isLcPreviewUrl(url))
-          : []
+        const localPreviews = Array.isArray(urls) ? urls : []
         setPreviews(filterOutBanner(localPreviews, game.banner_url))
       } catch (err) {
         console.error('Failed to load previews:', err)
@@ -825,14 +819,12 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
     if (!canManageLocalTitle) return
     await window.electronAPI.openGameProperties(game.record_id, tab)
   }
-  const gamesPlus = isGamesPlusGame(game)
-  const manualInstallOnly = gamesPlus && !hasNonLcSource(game)
+  // A Website link saved in the external links editor overrides the catalog's
+  // site URL for the action button.
   const manualWebsite = parseExternalIds(game.manual_external_ids).website
   const websiteUrl = manualWebsite || game.siteUrl
-  const hideWebsite = gamesPlus && !manualWebsite
-    && (!hasNonLcSource(game) || isLcPreviewUrl(game.siteUrl))
   const openWebsite = async () => {
-    if (!websiteUrl || hideWebsite) return
+    if (!websiteUrl) return
     await window.electronAPI.openExternalUrl(websiteUrl)
   }
   const openGog = gogId
@@ -1317,7 +1309,6 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
         latestVersion={latestVersion}
         canLaunch={canLaunch}
         canInstallFromDetail={canInstallFromDetail}
-        manualInstallOnly={manualInstallOnly}
         onSteamInstall={steamInstall}
         onGogInstall={gogInstall}
         installSources={installSources}
@@ -1367,7 +1358,7 @@ const GameDetailPage = ({ game, onBack, onRefresh, onWishlistChanged, openRating
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {websiteUrl && !hideWebsite && (
+              {websiteUrl && (
                 <button
                   onClick={openWebsite}
                   disabled={localImportBusy || catalogImportBusy}

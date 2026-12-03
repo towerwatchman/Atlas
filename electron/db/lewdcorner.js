@@ -90,28 +90,6 @@ const findRecordByLewdCornerId = (lcId) => {
   })
 }
 
-// Only an exact Free tier is confirmed free; a missing tier is unpaid until
-// proven otherwise, the same way the catalog treats NULL.
-const isGamesPlusTitle = (lcId) => {
-  return new Promise((resolve, reject) => {
-    getDb().get(
-      `SELECT tier FROM lewdcorner_data WHERE lc_id = ?`,
-      [lcId],
-      (err, row) => {
-        if (err) reject(err)
-        // No scraped row means no known Free tier, so treat it as games+ like
-        // the catalog's NULL tier and the renderer's shield fallback.
-        else resolve(!row || row.tier !== 'Free')
-      },
-    )
-  })
-}
-
-const isGamesPlusTitleByRecord = async (recordId) => {
-  const lcId = await getLewdCornerIDbyRecord(recordId)
-  return lcId != null && isGamesPlusTitle(lcId)
-}
-
 const getLewdCornerBannerUrl = (lcId) => {
   return new Promise((resolve, reject) => {
     getDb().get(
@@ -174,8 +152,6 @@ module.exports = {
   getLewdCornerIDbyRecord,
   addLewdCornerMapping,
   findRecordByLewdCornerId,
-  isGamesPlusTitle,
-  isGamesPlusTitleByRecord,
   getLewdCornerBannerUrl,
   getLewdCornerScreensUrlList,
   searchAtlasByLewdCornerId,

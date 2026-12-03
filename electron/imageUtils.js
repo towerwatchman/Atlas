@@ -8,6 +8,13 @@ const sharp = require('sharp')
 
 const accountStore = require('./accounts/accountStore')
 
+// Every image this module downloads is checked against the games+ gate first
+// (db/gamesPlusGate.js). Required lazily: the gate pulls in the database
+// module, which the plain-node check scripts that load this file do not need.
+async function assertLcMediaAllowed(url) {
+  return require('./db/gamesPlusGate').assertLcMediaAllowed(url)
+}
+
 // Merge the auth Cookie for F95zone/LewdCorner into a request's headers when an
 // account is configured, so login-gated artwork downloads succeed. No-op for
 // any other host (Steam CDNs, etc.).
@@ -124,6 +131,7 @@ const NOT_MODIFIED = Symbol("not-modified");
 // validators + a sha256 the caller can persist. When the origin sends no
 // validators, the caller can still compare content_length / content_hash.
 async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
+  await assertLcMediaAllowed(url);
   const headers = {
     "User-Agent": "Atlas/1.0 (+https://github.com/towerwatchman/Atlas)",
     Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
@@ -799,6 +807,7 @@ async function downloadImages(
       let width = null;
       let height = null;
 
+      await assertLcMediaAllowed(url);
       const response = async () => axios.get(url, {
         responseType: "arraybuffer",
         maxRedirects: 5,

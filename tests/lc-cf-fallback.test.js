@@ -50,6 +50,7 @@ const installStubs = ({ windowHtml = null, cookieHeader = COOKIES } = {}) => {
     ensureFreshCookies: vi.fn(async () => true),
     getCookieHeaderForUrl: vi.fn(() => cookieHeader),
     getLcUserTier: vi.fn(() => 'VIP'),
+    hasGamesPlusAccess: vi.fn(() => true),
   }
   const electronStub = { ipcMain: { handle: () => {} } }
   const originalLoad = Module._load
@@ -114,10 +115,9 @@ describe('lc challenge fallback', () => {
     expect(result.links.length).toBeGreaterThan(0)
   })
 
-  it('returns the 403 error when no window runtime is available', async () => {
+  it('throws the 403 when no window runtime is available', async () => {
     installStubs({ windowHtml: null })
     const lcLinks = fresh('../electron/ipc/lcLinks.js')
-    lcLinks.__testables.setTierLookup(async () => 'Free')
     vi.stubGlobal('fetch', vi.fn(async () => challengeResponse()))
 
     const result = await lcLinks.__testables.ipcHandler({ lcId: '3272' })

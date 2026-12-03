@@ -15,52 +15,37 @@ const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8')
 // Both query paths must carry the same predicate: the union is the fallback used
 // whenever catalog_index is missing or stale, so if only the fast path filtered,
 // the same browse would show different rows depending on index state.
-const INDEX_PREDICATE = "(ci.lc_id IS NULL OR lct.tier = 'Free')"
-const UNION_PREDICATE = "(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free')"
-
-// The games+ catalog guard keeps a paid or untiered LC row when that title is
-// also reachable through another catalog. The union adds the JSON Steam shapes:
-// an atlas tile can hold its store link only in external_ids, with no steam_id.
-const GUARD_INDEX_PREDICATE = "(ci.lc_id IS NULL OR lct.tier = 'Free' OR ci.f95_id IS NOT NULL OR ci.steam_id IS NOT NULL OR ci.gog_id IS NOT NULL OR ci.site_url LIKE '%store.steampowered.com/app/%' OR EXISTS (SELECT 1 FROM atlas_external_steam aes WHERE aes.atlas_id = ci.atlas_id))"
-const GUARD_UNION_PREDICATE = "(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL OR catalog.external_ids LIKE '%\"steam_appid\"%' OR catalog.external_ids LIKE '%\"steam_appids\"%' OR catalog.external_ids LIKE '%\"steam_id\"%' OR catalog.external_ids LIKE '%\"steamAppId\"%' OR catalog.external_ids LIKE '%\"steamId\"%' OR catalog.siteUrl LIKE '%store.steampowered.com/app/%')"
+//
+// A title also listed on F95, Steam or GOG is not Games+ content: the LC thread
+// is one of several places it lives, so those ids keep it visible. Only its
+// LewdCorner side (art, thread link, LC tags) is withheld; see gamesPlusGate.
+const INDEX_PREDICATE = "(ci.lc_id IS NULL OR lct.tier = 'Free' OR ci.f95_id IS NOT NULL OR ci.steam_id IS NOT NULL OR ci.gog_id IS NOT NULL)"
+const UNION_PREDICATE = "(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL)"
 
 const FIXTURE = `
   CREATE TABLE lewdcorner_data (lc_id INTEGER PRIMARY KEY, tier STRING);
   INSERT INTO lewdcorner_data VALUES
     (1,'Free'), (2,'VIP'), (3,NULL), (4,'free'), (5,'Free Tier'), (6,'');
 
-  CREATE TABLE catalog_index (
-    catalog_key TEXT PRIMARY KEY, atlas_id INTEGER, lc_id INTEGER, title TEXT,
-    f95_id INTEGER, steam_id INTEGER, gog_id INTEGER, external_ids TEXT, site_url TEXT);
-  INSERT INTO catalog_index VALUES
-    ('lc:1', 10, 1, 'LC Free', NULL, NULL, NULL, NULL, NULL),
-    ('lc:2', 20, 2, 'LC VIP', NULL, NULL, NULL, NULL, NULL),
-    ('lc:3', 30, 3, 'LC null tier', NULL, NULL, NULL, NULL, NULL),
-    ('lc:4', 40, 4, 'LC lowercase free', NULL, NULL, NULL, NULL, NULL),
-    ('lc:5', 50, 5, 'LC Free Tier', NULL, NULL, NULL, NULL, NULL),
-    ('lc:6', 60, 6, 'LC empty tier', NULL, NULL, NULL, NULL, NULL),
-    ('lc:2f95', 70, 2, 'LC VIP with F95', 101, NULL, NULL, NULL, NULL),
-    ('lc:2steam', 80, 2, 'LC VIP with Steam', NULL, 201, NULL, NULL, NULL),
-    ('lc:2gog', 90, 2, 'LC VIP with GOG', NULL, NULL, 301, NULL, NULL),
-    ('lc:2json', 100, 2, 'LC VIP with Steam JSON', NULL, NULL, NULL, '{"steam_appid":201}', NULL),
-    ('lc:2camel', 160, 2, 'LC VIP with camel Steam JSON', NULL, NULL, NULL, '{"steamAppId":201}', NULL),
-    ('lc:2url', 170, 2, 'LC VIP with Steam URL', NULL, NULL, NULL, NULL, 'https://store.steampowered.com/app/201/'),
-    ('atlas:10', 110, 1, 'Atlas linked to Free LC', NULL, NULL, NULL, NULL, NULL),
-    ('atlas:11', 120, 2, 'Atlas linked to paid LC', NULL, NULL, NULL, NULL, NULL),
-    ('atlas:12', 130, NULL, 'Atlas with no LC link', NULL, NULL, NULL, NULL, NULL),
-    ('steam:20', 140, NULL, 'Steam row', NULL, 999, NULL, NULL, NULL),
-    ('lc:99', 150, 99, 'LC id with no data row', NULL, NULL, NULL, NULL, NULL);
-
-  CREATE TABLE atlas_external_steam (atlas_id INTEGER, steam_appid INTEGER);
-  INSERT INTO atlas_external_steam VALUES (100, 201), (160, 201);
+  CREATE TABLE catalog_index (catalog_key TEXT PRIMARY KEY, lc_id INTEGER, title TEXT,
+    f95_id INTEGER, steam_id INTEGER, gog_id INTEGER);
+  INSERT INTO catalog_index (catalog_key, lc_id, title) VALUES
+    ('lc:1', 1, 'LC Free'),
+    ('lc:2', 2, 'LC VIP'),
+    ('lc:3', 3, 'LC null tier'),
+    ('lc:4', 4, 'LC lowercase free'),
+    ('lc:5', 5, 'LC Free Tier'),
+    ('lc:6', 6, 'LC empty tier'),
+    ('atlas:10', 1, 'Atlas linked to Free LC'),
+    ('atlas:11', 2, 'Atlas linked to paid LC'),
+    ('atlas:12', NULL, 'Atlas with no LC link'),
+    ('lc:99', 99, 'LC id with no data row');
+  INSERT INTO catalog_index (catalog_key, lc_id, title, f95_id, steam_id, gog_id) VALUES
+    ('steam:20', NULL, 'Steam row', NULL, 20, NULL),
+    ('atlas:30', 2, 'Paid LC also on F95', 300, NULL, NULL),
+    ('atlas:31', 3, 'Null-tier LC also on Steam', NULL, 310, NULL),
+    ('atlas:32', 2, 'Paid LC also on GOG', NULL, NULL, 320);
 `
-
-// The union exposes the same columns under different names and needs no join:
-// every branch selects lc_id and lewdcornerTier.
-const asUnion = (predicate) => predicate
-  .replace(/catalog\.lewdcornerTier/g, 'lct.tier')
-  .replace(/catalog\.siteUrl/g, 'ci.site_url')
-  .replace(/catalog\./g, 'ci.')
 
 // Uses the app's own sqlite3 build, so the semantics under test are the ones
 // that will actually run in the main process.
@@ -87,8 +72,22 @@ test('only exactly-Free LewdCorner rows survive, plus everything with no LC link
     'Atlas linked to Free LC',
     'Atlas with no LC link',
     'LC Free',
+    'Null-tier LC also on Steam',
+    'Paid LC also on F95',
+    'Paid LC also on GOG',
     'Steam row',
   ])
+})
+
+// The user-facing rule: a title listed on F95 shows whatever the Games+ setting
+// says, because the setting is about LewdCorner content. Steam and GOG count the
+// same way. Without another listing a paid LC link still hides the title.
+test('a title cross-listed on F95, Steam or GOG stays visible without Games+ access', async () => {
+  const visible = await visibleTitles()
+  expect(visible).toContain('Paid LC also on F95')
+  expect(visible).toContain('Null-tier LC also on Steam')
+  expect(visible).toContain('Paid LC also on GOG')
+  expect(visible).not.toContain('Atlas linked to paid LC')
 })
 
 test('a NULL tier is hidden, via three-valued logic rather than an explicit branch', async () => {
@@ -124,7 +123,13 @@ test('the gate follows the lc_id, not the row source', async () => {
 })
 
 test('the union predicate selects the same rows as the index predicate', async () => {
-  expect(await visibleTitles(asUnion(UNION_PREDICATE))).toEqual(await visibleTitles(INDEX_PREDICATE))
+  // Same shape, different column names — the union exposes the tier as
+  // catalog.lewdcornerTier and needs no join, since all four of its branches
+  // already select lc_id and lewdcornerTier.
+  const asUnion = UNION_PREDICATE
+    .replace(/catalog\.lewdcornerTier/g, 'lct.tier')
+    .replace(/catalog\./g, 'ci.')
+  expect(await visibleTitles(asUnion)).toEqual(await visibleTitles(INDEX_PREDICATE))
 })
 
 // ── Wiring ──────────────────────────────────────────────────────────────────
@@ -202,7 +207,8 @@ test('VIP user sees all LewdCorner content (no gate applied)', async () => {
   expect(allTitles).toContain('Steam row')
 })
 
-// The gate is conditional on getLcUserTier() !== 'VIP'. Verify the
+// The gate is conditional on !hasGamesPlusAccess() (Plus tier and the
+// "Show Games+ content" setting). Verify the
 // source code wraps the predicate in this check.
 test('the index gate is conditional on user tier', () => {
   const source = read('electron', 'db', 'catalogIndex.js')
@@ -210,8 +216,28 @@ test('the index gate is conditional on user tier', () => {
     source.indexOf('const buildIndexWhere'),
     source.indexOf('const buildIndexOrderBy'),
   )
-  expect(builder).toMatch(/getLcUserTier\(\)\s*!==\s*['"]VIP['"]/)
+  expect(builder).toMatch(/!hasGamesPlusAccess\(\)/)
   expect(builder).toContain(INDEX_PREDICATE)
+})
+
+// A Steam/GOG title with a Games+ LC thread is listed (see above) and its
+// computed source is still 'lewdcorner'. Without access the LewdCorner source
+// filter must not offer it: that filter is LewdCorner content, and only Free
+// threads are. Checked live on the tier, so the index needs no rebuild.
+test('without access the LewdCorner source filter keeps only Free threads (index path)', () => {
+  const { buildIndexWhere } = require('../electron/db/catalogIndex.js')
+  // Tests run with no account, so hasGamesPlusAccess() is false here.
+  const { where, params } = buildIndexWhere({}, { browseSource: 'lewdcorner' })
+  expect(where).toContain("ci.source = ? AND lct.tier = 'Free'")
+  expect(params).toContain('lewdcorner')
+  expect(buildIndexWhere({}, { browseSource: 'f95' }).where).not.toContain("ci.source = ? AND lct.tier")
+})
+
+test('without access the LewdCorner source filter keeps only Free threads (union path)', () => {
+  const source = read('electron', 'db', 'versions.js')
+  const idx = source.indexOf("catalog.source = ? AND catalog.lewdcornerTier = 'Free'")
+  expect(idx).toBeGreaterThan(-1)
+  expect(source.slice(Math.max(0, idx - 400), idx)).toMatch(/!hasGamesPlusAccess\(\)/)
 })
 
 test('the union gate is conditional on user tier', () => {
@@ -220,66 +246,5 @@ test('the union gate is conditional on user tier', () => {
   const idx = source.indexOf(UNION_PREDICATE)
   expect(idx).toBeGreaterThan(-1)
   const surrounding = source.slice(Math.max(0, idx - 200), idx + UNION_PREDICATE.length + 50)
-  expect(surrounding).toMatch(/getLcUserTier\(\)\s*!==\s*['"]VIP['"]/)
-})
-
-// ── Games+ catalog guard ──────────────────────────────────────────────────────
-
-test('the guard keeps LC rows that also carry another source', async () => {
-  const visible = await visibleTitles(GUARD_INDEX_PREDICATE)
-  expect(visible).toContain('LC Free')
-  expect(visible).toContain('LC VIP with F95')
-  expect(visible).toContain('LC VIP with Steam')
-  expect(visible).toContain('LC VIP with GOG')
-  expect(visible).not.toContain('LC VIP')
-  expect(visible).not.toContain('LC null tier')
-  expect(visible).not.toContain('LC empty tier')
-  // The original tier gate still runs alongside the guard.
-  expect(visible).not.toContain('LC lowercase free')
-  expect(visible).not.toContain('LC Free Tier')
-})
-
-test('the guard leaves rows with no LC link alone', async () => {
-  const visible = await visibleTitles(GUARD_INDEX_PREDICATE)
-  expect(visible).toContain('Atlas with no LC link')
-  expect(visible).toContain('Steam row')
-  expect(visible).toContain('Atlas linked to Free LC')
-  expect(visible).not.toContain('Atlas linked to paid LC')
-})
-
-test('the index guard keeps every Steam-only shape', async () => {
-  const visible = await visibleTitles(GUARD_INDEX_PREDICATE)
-  expect(visible).toContain('LC VIP with Steam JSON')
-  expect(visible).toContain('LC VIP with camel Steam JSON')
-  expect(visible).toContain('LC VIP with Steam URL')
-  expect(visible).not.toContain('LC VIP')
-})
-
-test('the union guard keeps the same Steam-only shapes', async () => {
-  const visible = await visibleTitles(asUnion(GUARD_UNION_PREDICATE))
-  expect(visible).toContain('LC VIP with Steam JSON')
-  expect(visible).toContain('LC VIP with camel Steam JSON')
-  expect(visible).toContain('LC VIP with Steam URL')
-  expect(visible).toContain('LC VIP with F95')
-  expect(visible).toContain('LC VIP with Steam')
-  expect(visible).toContain('LC VIP with GOG')
-  expect(visible).not.toContain('LC VIP')
-  expect(visible).not.toContain('LC null tier')
-  expect(visible).not.toContain('LC empty tier')
-})
-
-test('the guard predicates are wired into both query paths', () => {
-  const index = read('electron', 'db', 'catalogIndex.js')
-  const builder = index.slice(
-    index.indexOf('const buildIndexWhere'),
-    index.indexOf('const buildIndexOrderBy'),
-  )
-  expect(builder).toContain(GUARD_INDEX_PREDICATE)
-  expect(builder).toMatch(/if \(getGamesPlusCatalogGuard\(\)\) \{/)
-  expect(index).toContain("require('../config/runtimeConfig')")
-
-  const versions = read('electron', 'db', 'versions.js')
-  expect(versions).toContain(GUARD_UNION_PREDICATE)
-  expect(versions).toMatch(/if \(getGamesPlusCatalogGuard\(\)\) \{/)
-  expect(versions).toContain("require('../config/runtimeConfig')")
+  expect(surrounding).toMatch(/!hasGamesPlusAccess\(\)/)
 })

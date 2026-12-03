@@ -9,6 +9,9 @@ import sharp from 'sharp'
 const handlers = new Map()
 const axiosCalls = []
 let restoreLoad
+// These tests are about how a pasted LC URL is fetched, so they run as a Plus
+// account with games+ on; the last test turns it off to see the gate refuse.
+let gamesPlusAccess = true
 
 const imageBuffer = await sharp({ create: { width: 10, height: 10, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer()
 
@@ -33,15 +36,18 @@ beforeEach(() => {
       }
     }),
   }
+  gamesPlusAccess = true
   const accountStub = {
     getCookieHeaderForUrl: vi.fn(() => 'xf_session=test'),
     refererForUrl: vi.fn(() => 'https://lewdcorner.com/'),
+    hasGamesPlusAccess: vi.fn(() => gamesPlusAccess),
   }
   const originalLoad = Module._load
   Module._load = function patched(request, parent, isMain) {
     if (request === 'electron') return stub
     if (request === 'axios') return axiosStub
     if (request === './accounts/accountStore') return accountStub
+    if (request === '../accounts/accountStore') return accountStub
     return originalLoad.call(this, request, parent, isMain)
   }
   restoreLoad = () => { Module._load = originalLoad }
@@ -88,6 +94,15 @@ describe('pasted LewdCorner media URLs', () => {
     expect(axiosCalls).toHaveLength(1)
     expect(axiosCalls[0].config.headers.Cookie).toBe('xf_session=test')
     expect(axiosCalls[0].config.headers.Referer).toBe('https://lewdcorner.com/')
+  })
+
+  it('refuses a pasted games+ URL without games+ access, before any request', async () => {
+    await register()
+    gamesPlusAccess = false
+    const handler = handlers.get('add-custom-preview-from-url')
+    const result = await handler(null, { recordId: 1, id: 'p-blocked', url: lcUrl }).catch((err) => err)
+    expect(String(result?.message || result?.error)).toMatch(/Games\+ media is not loaded/)
+    expect(axiosCalls).toHaveLength(0)
   })
 
   it('rejects malformed percent encoding with the image error', async () => {

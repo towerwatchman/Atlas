@@ -715,6 +715,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   saveAccount: (payload) => ipcRenderer.invoke("accounts-save", payload),
   removeAccount: (payload) => ipcRenderer.invoke("accounts-remove", payload),
   getLcUserTier: (payload) => ipcRenderer.invoke("lewdcorner-tier", payload),
+  // LewdCorner API key: write-only from the renderer; status never carries the key.
+  lcApiKeyStatus: () => ipcRenderer.invoke("lewdcorner-api-key-status"),
+  lcApiKeySet: (payload) => ipcRenderer.invoke("lewdcorner-api-key-set", payload),
+  lcApiKeyClear: () => ipcRenderer.invoke("lewdcorner-api-key-clear"),
 
   // ── Steam (owned library) ───────────────────────────────────────────────
   steamStatus: () => ipcRenderer.invoke("steam-status"),

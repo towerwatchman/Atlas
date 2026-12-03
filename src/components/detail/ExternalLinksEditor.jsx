@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { parseExternalIds } from './externalLinks.js'
-import { isGamesPlusGame } from '../../utils/gamesPlus.js'
 
 // manual_external_ids is one JSON object, so each fixed type gets one field.
 export const EXTERNAL_LINK_KEYS = [
@@ -29,7 +28,7 @@ const valueFor = (source, key, aliases = false) => {
   return ''
 }
 
-const buildRows = (manual, server, hideServerText = false) => EXTERNAL_LINK_KEYS.flatMap(([key, label]) => {
+const buildRows = (manual, server) => EXTERNAL_LINK_KEYS.flatMap(([key, label]) => {
   const value = valueFor(manual, key)
   const serverData = valueFor(server, key, true)
   const serverHasValue = Boolean(serverData)
@@ -44,9 +43,7 @@ const buildRows = (manual, server, hideServerText = false) => EXTERNAL_LINK_KEYS
     value,
     manual: Boolean(value),
     serverBacked: serverHasValue,
-    // Games+ rows render blank: the blocked server value never appears as
-    // text or a placeholder.
-    serverValue: hideServerText ? '' : catalogValue,
+    serverValue: catalogValue,
   }]
 })
 
@@ -63,7 +60,6 @@ const ExternalLinksEditor = ({ open, recordId, onClose, onSaved }) => {
     const load = async () => {
       let manual = {}
       let server = {}
-      let hideServerText = false
       try {
         manual = storedMappings(await window.electronAPI?.getManualMappings?.(recordId))
       } catch (err) {
@@ -71,9 +67,8 @@ const ExternalLinksEditor = ({ open, recordId, onClose, onSaved }) => {
       }
       try {
         const game = await window.electronAPI?.getGame?.(recordId)
-        hideServerText = isGamesPlusGame(game)
         // Website's server value is the site URL that drives the action button,
-        // not a key inside external_ids. Games+ blanks it with the other values.
+        // not a key inside external_ids.
         const siteUrl = String(game?.siteUrl || game?.site_url || '').trim()
         server = {
           ...parseExternalIds(game?.external_ids),
@@ -83,7 +78,7 @@ const ExternalLinksEditor = ({ open, recordId, onClose, onSaved }) => {
         console.error('Failed to load game external ids:', err)
       }
       if (cancelled) return
-      setRows(buildRows(manual, server, hideServerText))
+      setRows(buildRows(manual, server))
       setRemoved([])
       setAdding(false)
       setError('')

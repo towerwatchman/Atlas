@@ -3,7 +3,6 @@ import atlasLogo from '../../../assets/images/atlas_logo_full.svg'
 import GogIcon from '../../ui/GogIcon.jsx'
 import { parseExternalIds, buildExternalLinks } from '../externalLinks.js'
 import { getMappedSteamAppId, getMappedGogId } from '../page/gameDetailUtils.js'
-import { hasNonLcSource, isGamesPlusGame, isLcPreviewUrl } from '../../../utils/gamesPlus.js'
 
 const normalizeF95DisplayId = (value) => {
   const normalized = String(value ?? '').trim()
@@ -57,12 +56,10 @@ export default function MappingsTab({ game, onAddMapping, onEditExternalLinks })
   // the mappings table alongside Atlas/F95. Everything else in external_ids is a
   // plain link (patreon, twitter, itch, …).
   const isIdLink = (link) => ['f95_id', 'steam_appid', 'steam_id', 'gog_id', 'gog_appid', 'lc_id', 'lewdcorner_id'].includes(link.key.toLowerCase())
-  // Games+ titles hide LewdCorner links but keep links from other sources.
-  const gamesPlus = isGamesPlusGame(game)
+  // Manual links saved in the external links editor replace the catalog link
+  // of the same key.
   const linkByKey = new Map()
-  for (const link of buildExternalLinks(externalIds)) {
-    if (!gamesPlus || !isLcPreviewUrl(link.url)) linkByKey.set(link.key, link)
-  }
+  for (const link of buildExternalLinks(externalIds)) linkByKey.set(link.key, link)
   for (const link of buildExternalLinks(manualIds)) linkByKey.set(link.key, link)
   const otherLinks = [...linkByKey.values()].filter((link) => !isIdLink(link))
 

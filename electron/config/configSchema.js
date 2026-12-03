@@ -168,10 +168,6 @@ const buildDefaultConfig = (dataDir = '') => ({
     validatePathsOnStartup: false,
     sevenZipPath: '',
   },
-  Catalog: {
-    // Browse guard: keep games+ titles out of the Browse list.
-    blockGamesPlusFromCatalog: true,
-  },
   // Whether the window that turns a masked link into a download link is shown
   // to the user. Off by default so existing installs keep the hidden behaviour.
   Resolve: {
@@ -271,6 +267,11 @@ const buildDefaultConfig = (dataDir = '') => ({
     // and re-linking the account always forces a fresh scrape regardless of
     // freshness.
     lcTierRecheckDays: 30,
+    // Settings > Accounts "Show Games+ content". Only matters for a verified
+    // Plus account; with it off, Plus behaves like Standard for games+ titles
+    // (hidden from Browse, no links, no LewdCorner media requests). Opt-in:
+    // off until the user ticks it.
+    showGamesPlus: false,
   },
   WindowBounds: {},
 })

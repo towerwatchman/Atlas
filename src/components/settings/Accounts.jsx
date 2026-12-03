@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import SteamConnect from './SteamConnect.jsx'
 import DownloadAccounts from './DownloadAccounts.jsx'
+import LcApiKey from './LcApiKey.jsx'
 
 // Sites Atlas can authenticate against for login-gated media. Steam is handled
 // separately below (OpenID + Web API key, not username/password), so it isn't
@@ -22,13 +23,17 @@ const Accounts = () => {
   // Named for the checkbox, not the setting: the box is ticked only when the
   // user has turned auto-resolve off, which is not the default.
   const [doNotAutoResolve, setDoNotAutoResolve] = useState(false)
-  const [blockGamesPlusFromCatalog, setBlockGamesPlusFromCatalog] = useState(true)
+  // Opt-in: off until ticked, even for a verified Plus account.
+  const [showGamesPlus, setShowGamesPlus] = useState(false)
+  // LewdCorner API key status (never the key). Optional call: older preload
+  // bridges and test doubles without it just show no key.
+  const [lcApi, setLcApi] = useState({ hasKey: false })
 
   useEffect(() => {
     window.electronAPI.getConfig().then((config) => {
       setShowResolveWindow(config?.Resolve?.showWindow === true)
       setDoNotAutoResolve(config?.Resolve?.manualResolve === true)
-      setBlockGamesPlusFromCatalog(config?.Catalog?.blockGamesPlusFromCatalog !== false)
+      setShowGamesPlus(String(config?.LewdCorner?.showGamesPlus) === 'true')
     })
   }, [])
 
@@ -53,28 +58,32 @@ const Accounts = () => {
     saveResolve({ manualResolve: checked })
   }
 
-  const saveCatalogGuard = (checked) => {
-    // Re-read before writing: a stale snapshot would roll back other settings.
+  // Shown whenever a LewdCorner login is present. Only a Plus account can see
+  // games+ at all, so for any other account the box is disabled and says so;
+  // the stored choice still applies if the account later verifies as Plus.
+  // Re-read before writing for the same reason as above.
+  const handleShowGamesPlusToggle = (checked) => {
+    setShowGamesPlus(checked)
     window.electronAPI.getConfig().then((config) => {
       window.electronAPI.saveSettings({
         ...config,
-        Catalog: { ...(config?.Catalog || {}), blockGamesPlusFromCatalog: checked },
+        LewdCorner: { ...(config?.LewdCorner || {}), showGamesPlus: checked },
       })
     })
-  }
-
-  const handleCatalogGuardToggle = (checked) => {
-    setBlockGamesPlusFromCatalog(checked)
-    saveCatalogGuard(checked)
   }
 
   const loadAccounts = useCallback(async () => {
     try {
       const list = await window.electronAPI.listAccounts()
       setAccounts(Array.isArray(list) ? list : [])
-      // Fetch tier for the connected LewdCorner account.
+      let apiStatus = { hasKey: false }
+      try {
+        apiStatus = (await window.electronAPI.lcApiKeyStatus?.()) || apiStatus
+      } catch (_) { /* no key status — the panel shows the empty form */ }
+      setLcApi(apiStatus)
+      // Fetch tier for the connected LewdCorner account, or the API key's answer.
       const newLcTiers = {}
-      if (Array.isArray(list) && list.some((a) => a.connected && a.site === 'lewdcorner')) {
+      if (apiStatus.hasKey || (Array.isArray(list) && list.some((a) => a.connected && a.site === 'lewdcorner'))) {
         try {
           const t = await window.electronAPI.getLcUserTier()
           newLcTiers.lewdcorner = t?.tier || null
@@ -130,9 +139,11 @@ const Accounts = () => {
       <div className="flex flex-col gap-2">
         {ACCOUNT_SITES.map((site) => {
           const account = accountFor(site.id)
+          // An API key alone is enough to show the tier and the Games+ switch.
+          const lcSignedIn = site.id === 'lewdcorner' && Boolean(account || lcApi.hasKey)
           return (
+            <Fragment key={site.id}>
             <div
-              key={site.id}
               className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded border border-border bg-primary p-3 ${
                 site.enabled ? '' : 'opacity-60'
               }`}
@@ -149,7 +160,7 @@ const Accounts = () => {
                   ) : (
                     <span className="text-xs text-text/50">{site.hint}</span>
                   )}
-                  {account && site.id === 'lewdcorner' && tiers[site.id] && (
+                  {lcSignedIn && tiers[site.id] && (
                     <span
                       className={`inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded uppercase tracking-wide ${
                         tiers[site.id] === 'VIP'
@@ -166,14 +177,25 @@ const Accounts = () => {
                 </div>
               </div>
 
-              {site.id === 'lewdcorner' && (
-                <label className="flex items-center gap-2 self-start sm:self-auto text-xs">
+              {lcSignedIn && (
+                <label
+                  className={`flex items-center gap-2 self-start sm:self-auto text-xs ${
+                    tiers[site.id] === 'VIP' ? '' : 'opacity-60'
+                  }`}
+                  title={tiers[site.id] === 'VIP'
+                    ? 'Off hides Games+ titles from Browse and stops Atlas loading any of their LewdCorner images or links, the same as a Standard account.'
+                    : 'Games+ content needs a LewdCorner Plus account. Without one, Atlas never loads Games+ images or links.'}
+                >
                   <input
                     type="checkbox"
-                    checked={blockGamesPlusFromCatalog}
-                    onChange={(e) => handleCatalogGuardToggle(e.target.checked)}
+                    checked={tiers[site.id] === 'VIP' && showGamesPlus}
+                    disabled={tiers[site.id] !== 'VIP'}
+                    onChange={(e) => handleShowGamesPlusToggle(e.target.checked)}
                   />
-                  <span>Block Games+ titles from catalog</span>
+                  <span>
+                    Show Games+ content
+                    {tiers[site.id] !== 'VIP' && <span className="text-text/50"> (Plus only)</span>}
+                  </span>
                 </label>
               )}
 
@@ -194,6 +216,8 @@ const Accounts = () => {
                 </button>
               ))}
             </div>
+            {site.id === 'lewdcorner' && <LcApiKey status={lcApi} onChange={loadAccounts} />}
+            </Fragment>
           )
         })}
 

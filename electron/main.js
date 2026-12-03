@@ -92,6 +92,8 @@ const {
   getAllDownloadableAssetUrlsForRecord, upsertMediaAsset,
   deleteBanner, deletePreviews,
 } = require('./db/media')
+const { isLcMediaAllowed, isLocalMediaAllowed } = require('./db/gamesPlusGate')
+const { createLcRequestPacer, createLcCacheMemo } = require('./lcRequestPacer')
 
 const {
   searchAtlas, searchAtlasByF95Id, findF95Id, GetAtlasIDbyRecord,
@@ -101,7 +103,6 @@ const {
 const { bootstrapLastSeenWatermarks } = require('./db/catalogIndex')
 const { runBackgroundCatalogIndexRebuild } = require('./db/catalogIndexBackground')
 const { buildDefaultConfig, mergeWithDefaults } = require('./config/configSchema')
-const { setRuntimeConfig } = require('./config/runtimeConfig')
 // Shared across main.js, ipc/importer.js and ipc/games.js. Was a local Map here
 // passed through ctx, which module-level functions in importer.js could not
 // see -- see library/recentlyDeleted.js for what that cost.
@@ -343,7 +344,156 @@ function registerMediaAuthHeaders() {
 // Backwards-compatible alias for the original call site.
 function registerLewdCornerMediaHeaders() {
   registerMediaAuthHeaders()
+  registerGamesPlusMediaGate()
 }
+
+// 4 at a time, 100 ms apart; why is in electron/lcRequestPacer.js.
+const lcRequestPacer = createLcRequestPacer({ maxConcurrent: 4, minStartGapMs: 100 })
+const acquireLcSlot = (id, start) => lcRequestPacer.acquire(id, start)
+const releaseLcSlot = (id) => lcRequestPacer.release(id)
+// URLs the HTTP cache answers for skip the pacer; why is in lcRequestPacer.js.
+const lcCacheMemo = createLcCacheMemo()
+// Request id -> URL as requested, so a completion (whose url is the last
+// redirect hop) is recorded against the URL the next request will ask for.
+const lcRequestUrls = new Map()
+let gamesPlusMediaGateRegistered = false
+// Request ids already let through, so a redirect of an allowed Free image
+// (attachment URL -> data/ CDN URL, which onBeforeRequest sees again under the
+// same id) is not refused for having a URL the catalog never listed.
+const allowedLcRequestIds = new Set()
+
+// Network-level backstop for the games+ gate. The data layer already keeps
+// games+ LewdCorner URLs out of what it hands the renderer; this makes sure
+// that nothing the renderer requests from lewdcorner.com - a URL from a stale
+// row, a template field, a path nobody thought of - is fetched unless the
+// user has games+ access or the URL is known Free-thread art. It is only on
+// the default session, which every app window uses; the login, forum and
+// resolver windows run on their own partitions and are untouched. Main-process
+// axios downloads do not pass through here and are gated in imageUtils and
+// ipc/media.js. Top-level navigations are left alone: no app window navigates
+// to LewdCorner, and refusing one would only break an explicit "open" action.
+function registerGamesPlusMediaGate() {
+  if (gamesPlusMediaGateRegistered) return
+  gamesPlusMediaGateRegistered = true
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['*://lewdcorner.com/*', '*://*.lewdcorner.com/*'] },
+    (details, callback) => {
+      if (details.resourceType === 'mainFrame') {
+        callback({})
+        return
+      }
+      // A redirect hop of a request that already holds a slot carries on.
+      if (allowedLcRequestIds.has(details.id)) {
+        callback({})
+        return
+      }
+      countLcRequest('seen')
+      isLcMediaAllowed(details.url)
+        .then((allowed) => {
+          if (!allowed) {
+            countLcRequest('blocked')
+            callback({ cancel: true })
+            return
+          }
+          allowedLcRequestIds.add(details.id)
+          // Ids are per-request and never reused; keep the set from growing
+          // without bound over a long session.
+          if (allowedLcRequestIds.size > 5000) allowedLcRequestIds.clear()
+          if (lcRequestUrls.size > 5000) lcRequestUrls.clear()
+          lcRequestUrls.set(details.id, details.url)
+          if (lcCacheMemo.has(details.url)) {
+            callback({})
+            return
+          }
+          acquireLcSlot(details.id, () => callback({}))
+        })
+        .catch(() => callback({ cancel: true }))
+    },
+  )
+  // Slots are released when the request ends however it ends. Matched on
+  // every URL: a LewdCorner request can be redirected off lewdcorner.com and
+  // finish there. Nothing else listens on the default session's events.
+  session.defaultSession.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => {
+    releaseLcSlot(details.id)
+    const requestedUrl = lcRequestUrls.get(details.id)
+    if (!requestedUrl) return
+    lcRequestUrls.delete(details.id)
+    lcCacheMemo.record(requestedUrl, details)
+    if (details.fromCache) countLcRequest('fromCache')
+  })
+  session.defaultSession.webRequest.onErrorOccurred({ urls: ['*://*/*'] }, (details) => {
+    releaseLcSlot(details.id)
+    lcRequestUrls.delete(details.id)
+  })
+}
+
+
+// lewdcorner.com requests from the app windows, summed per minute into
+// atlas.log. Users have asked whether the client is what gets them rate
+// limited; this answers it from their own log instead of a guess. Silent in
+// a minute with no LewdCorner traffic.
+const lcRequestCounts = { seen: 0, blocked: 0, fromCache: 0 }
+let lcRequestCountTimer = null
+function countLcRequest(kind) {
+  lcRequestCounts[kind] += 1
+  if (lcRequestCountTimer) return
+  lcRequestCountTimer = setTimeout(() => {
+    lcRequestCountTimer = null
+    appLog.write('lc-traffic', {
+      windowSeconds: 60,
+      requests: lcRequestCounts.seen,
+      blockedByGamesPlusGate: lcRequestCounts.blocked,
+      // Answered by Chromium's cache, so never reached lewdcorner.com.
+      servedFromCache: lcRequestCounts.fromCache,
+    })
+    lcRequestCounts.seen = 0
+    lcRequestCounts.blocked = 0
+    lcRequestCounts.fromCache = 0
+  }, 60 * 1000)
+  lcRequestCountTimer.unref?.()
+}
+
+// When games+ access goes away, open windows refetch their lists and game data
+// (the same broadcast a Metadata settings change sends). The refetched data no
+// longer carries games+ LewdCorner URLs, so those images leave the screen, and
+// the network gate refuses any request for one, cached or not: webRequest sits
+// in front of Chromium's HTTP cache. Reloading the windows was tried and made
+// the client unresponsive for the length of a full app start, and wiping the
+// cache made every allowed image download from lewdcorner.com again.
+function purgeGamesPlusMediaFromWindows() {
+  allowedLcRequestIds.clear()
+  refreshWindowsForGamesPlusAccess()
+}
+
+// Ask open windows to refetch their lists after games+ access changed either
+// way: Browse rows and the banner chains of library titles both depend on it.
+// Same broadcast a Metadata settings change sends; no reload.
+function refreshWindowsForGamesPlusAccess() {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) win.webContents.send('metadata-changed', appConfig?.Metadata || {})
+  })
+}
+
+accountStore.onGamesPlusAccessChange((hasAccess, reason) => {
+  if (hasAccess) {
+    refreshWindowsForGamesPlusAccess()
+    return
+  }
+  // A re-login (or cookie reload) clears the tier until it is checked again,
+  // which used to reload every window mid-startup for nothing. The gate is
+  // already refusing games+ requests at this point; only the repaint of
+  // already-shown images waits for the re-check, and happens if it does not
+  // restore access. One shared scrape (verifyLcTier joins any in flight).
+  if (reason === 'session') {
+    accountStore.verifyLcTier()
+      .catch(() => null)
+      .finally(() => {
+        if (!accountStore.hasGamesPlusAccess()) purgeGamesPlusMediaFromWindows()
+      })
+    return
+  }
+  purgeGamesPlusMediaFromWindows()
+})
 
 // Dev-only tier log; never fires in a shipped build.
 function logLcTierResult(result) {
@@ -2164,6 +2314,11 @@ app.whenReady().then(async () => {
         console.warn('atlas-media: blocked out-of-base request:', resolved)
         return new Response('Forbidden', { status: 403 })
       }
+      // Earlier downloads of games+ LewdCorner art stay on disk; without
+      // games+ access they are not served (see db/gamesPlusGate.js).
+      if (!(await isLocalMediaAllowed(path.relative(baseResolved, resolved)))) {
+        return new Response('Forbidden', { status: 403 })
+      }
       const data = await fsp.readFile(resolved)
       return new Response(new Uint8Array(data), {
         status: 200,
@@ -2228,7 +2383,6 @@ app.whenReady().then(async () => {
     fs.writeFileSync(configPath, ini.stringify(defaultConfig))
     nsfwConfigured = false
   }
-  setRuntimeConfig(appConfig)
 
   // Move the active banner layout out of config.ini and into its own file. It was
   // 18,421 bytes on a real config -- 89% of the whole file -- which made
@@ -2330,6 +2484,7 @@ app.whenReady().then(async () => {
   // hook) come up, then refresh any expired sessions in the background.
   try {
     accountStore.init(dataDir, appConfig?.LewdCorner)
+    accountStore.setGamesPlusEnabled(appConfig?.LewdCorner?.showGamesPlus)
     // Tier check chains off cookie refresh so it reads the updated cookies
     // (re-login resets the tier to null). A fresh cached tier is skipped
     // inside verifyLcTier (lcTierRecheckDays); re-linking forces a fresh scrape.
@@ -2392,9 +2547,9 @@ app.whenReady().then(async () => {
   Object.defineProperty(ctx, 'importerWindow', { get: () => importerWindow })
   Object.defineProperty(ctx, 'appConfig', {
     get: () => appConfig,
-    // IPC saves assign through this setter, so the runtime snapshot used by
-    // the catalog query builders must follow every write, not just app startup.
-    set: (v) => { appConfig = v; setRuntimeConfig(v) },
+    // save-settings assigns through here, so the games+ preference that the
+    // Browse SQL and the link gate read follows every save, not just startup.
+    set: (v) => { appConfig = v; accountStore.setGamesPlusEnabled(v?.LewdCorner?.showGamesPlus) },
   })
   // ipc/extension.js has always called ctx.getConfig() and ctx.saveSettings(),
   // but neither was ever on ctx -- so save-extension-settings threw and the
@@ -2404,7 +2559,7 @@ app.whenReady().then(async () => {
   Object.defineProperty(ctx, 'saveSettings', {
     value: (newConfig) => {
       appConfig = newConfig
-      setRuntimeConfig(appConfig)
+      accountStore.setGamesPlusEnabled(appConfig?.LewdCorner?.showGamesPlus)
       writeConfigSafely()
       return appConfig
     },
