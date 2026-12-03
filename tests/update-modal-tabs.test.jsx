@@ -61,6 +61,16 @@ describe('UpdateModal source tabs', () => {
     })
   })
 
+  // The main process marks a games+ row lcWithheld for a user without access
+  // (gamesPlusGate withholdLcDetails). An F95-listed title then offers only
+  // its F95 links, and nothing asks LewdCorner for the Plus thread.
+  it('a withheld LC thread gets no tab and no fetch when F95 is linked', async () => {
+    mount({ title: 'Game', f95_id: '95982', lc_id: '3272', lcWithheld: true })
+    await waitFor(() => { expect(screen.getByText('mega.nz')).toBeTruthy() })
+    expect(screen.queryByRole('tab', { name: /LewdCorner/i })).toBeNull()
+    expect(window.electronAPI.lcLinksGet).not.toHaveBeenCalled()
+  })
+
   it('clicking the LC tab fetches once and shows its links', async () => {
     mount({ title: 'Game', f95_id: '95982', lc_id: '3272' })
     await waitFor(() => { expect(screen.getByText('mega.nz')).toBeTruthy() })

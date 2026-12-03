@@ -1459,8 +1459,12 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
     // Not-logged-in (getLcUserTier returns null) is treated the same as Standard:
     // an unauthenticated user must not see members-only content. A Plus user
     // who switched "Show Games+ content" off gets the same view.
+    //
+    // A title also listed on F95, Steam or GOG is not Games+ content and stays
+    // listed, as on the index path; its LC link and art are stripped later
+    // (gamesPlusGate withholdLcDetails / withholdLcMediaCandidates).
     if (!hasGamesPlusAccess()) {
-      filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free')`);
+      filterWhereParts.push(`(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL)`);
     }
     const toArray = (value) => {
       if (Array.isArray(value)) return value.filter((item) => item !== undefined && item !== null && String(item).trim() !== '').map(String);
@@ -1812,7 +1816,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           ) AS local_record_id,
           CASE
             WHEN f95_zone_data.f95_id IS NOT NULL THEN 'f95'
-            WHEN lewdcorner_data.lc_id IS NOT NULL THEN 'lewdcorner'
+            -- Matches catalogIndex projectAtlasRow: a Games+ LC thread does not
+            -- make a Steam/GOG title a LewdCorner tile.
+            WHEN lewdcorner_data.lc_id IS NOT NULL
+              AND (lewdcorner_data.tier = 'Free' OR (MIN(steam_data.steam_id) IS NULL AND MIN(gog_data.gog_id) IS NULL))
+              THEN 'lewdcorner'
             WHEN MIN(steam_data.steam_id) IS NOT NULL THEN 'steam'
             ELSE 'atlas'
           END as source,

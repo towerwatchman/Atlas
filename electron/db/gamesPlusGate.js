@@ -223,6 +223,25 @@ const withholdLcMediaCandidates = (game) => {
   return game
 }
 
+// Without access a games+ title is listed only when F95, Steam or GOG list it
+// too (the Browse gate), and then it is that listing's title, not LewdCorner's:
+// the LC thread link, tags, rating and dates go, so the detail page and the
+// tag chips show nothing that came from the Plus thread. lc_id stays, because
+// the lcLinks refusal and the update check key on it; lcWithheld tells the
+// download dialog not to offer a LewdCorner tab it would only refuse.
+const LC_DETAIL_FIELDS = [
+  'lewdCornerSiteUrl', 'lewdcornerSiteUrl', 'lewdcornerTags', 'lewdcornerPrefixes',
+  'lewdcornerRating', 'lewdcornerLikes', 'lewdcornerViews',
+  'lewdcornerThreadUpdated', 'lewdcornerRegisterDate',
+]
+const withholdLcDetails = (game) => {
+  if (!shouldWithholdLcMediaForRow(game)) return game
+  for (const key of LC_DETAIL_FIELDS) if (key in game) game[key] = null
+  for (const key of ['siteUrl', 'site_url']) if (isLcMediaUrl(game[key])) game[key] = null
+  game.lcWithheld = true
+  return game
+}
+
 // ── Local files (atlas-media://) ───────────────────────────────────────────────
 
 // File names carry the source they were downloaded from (imageUtils
@@ -275,6 +294,7 @@ module.exports = {
   invalidateLcMediaAllowlist,
   shouldWithholdLcMediaForRow,
   withholdLcMediaCandidates,
+  withholdLcDetails,
   shouldWithholdLcMediaForLcId,
   shouldWithholdLcMediaForRecord,
 }

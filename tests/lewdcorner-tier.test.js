@@ -15,16 +15,21 @@ const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8')
 // Both query paths must carry the same predicate: the union is the fallback used
 // whenever catalog_index is missing or stale, so if only the fast path filtered,
 // the same browse would show different rows depending on index state.
-const INDEX_PREDICATE = "(ci.lc_id IS NULL OR lct.tier = 'Free')"
-const UNION_PREDICATE = "(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free')"
+//
+// A title also listed on F95, Steam or GOG is not Games+ content: the LC thread
+// is one of several places it lives, so those ids keep it visible. Only its
+// LewdCorner side (art, thread link, LC tags) is withheld; see gamesPlusGate.
+const INDEX_PREDICATE = "(ci.lc_id IS NULL OR lct.tier = 'Free' OR ci.f95_id IS NOT NULL OR ci.steam_id IS NOT NULL OR ci.gog_id IS NOT NULL)"
+const UNION_PREDICATE = "(catalog.lc_id IS NULL OR catalog.lewdcornerTier = 'Free' OR catalog.f95_id IS NOT NULL OR catalog.steam_id IS NOT NULL OR catalog.gog_id IS NOT NULL)"
 
 const FIXTURE = `
   CREATE TABLE lewdcorner_data (lc_id INTEGER PRIMARY KEY, tier STRING);
   INSERT INTO lewdcorner_data VALUES
     (1,'Free'), (2,'VIP'), (3,NULL), (4,'free'), (5,'Free Tier'), (6,'');
 
-  CREATE TABLE catalog_index (catalog_key TEXT PRIMARY KEY, lc_id INTEGER, title TEXT);
-  INSERT INTO catalog_index VALUES
+  CREATE TABLE catalog_index (catalog_key TEXT PRIMARY KEY, lc_id INTEGER, title TEXT,
+    f95_id INTEGER, steam_id INTEGER, gog_id INTEGER);
+  INSERT INTO catalog_index (catalog_key, lc_id, title) VALUES
     ('lc:1', 1, 'LC Free'),
     ('lc:2', 2, 'LC VIP'),
     ('lc:3', 3, 'LC null tier'),
@@ -34,8 +39,12 @@ const FIXTURE = `
     ('atlas:10', 1, 'Atlas linked to Free LC'),
     ('atlas:11', 2, 'Atlas linked to paid LC'),
     ('atlas:12', NULL, 'Atlas with no LC link'),
-    ('steam:20', NULL, 'Steam row'),
     ('lc:99', 99, 'LC id with no data row');
+  INSERT INTO catalog_index (catalog_key, lc_id, title, f95_id, steam_id, gog_id) VALUES
+    ('steam:20', NULL, 'Steam row', NULL, 20, NULL),
+    ('atlas:30', 2, 'Paid LC also on F95', 300, NULL, NULL),
+    ('atlas:31', 3, 'Null-tier LC also on Steam', NULL, 310, NULL),
+    ('atlas:32', 2, 'Paid LC also on GOG', NULL, NULL, 320);
 `
 
 // Uses the app's own sqlite3 build, so the semantics under test are the ones
@@ -63,8 +72,22 @@ test('only exactly-Free LewdCorner rows survive, plus everything with no LC link
     'Atlas linked to Free LC',
     'Atlas with no LC link',
     'LC Free',
+    'Null-tier LC also on Steam',
+    'Paid LC also on F95',
+    'Paid LC also on GOG',
     'Steam row',
   ])
+})
+
+// The user-facing rule: a title listed on F95 shows whatever the Games+ setting
+// says, because the setting is about LewdCorner content. Steam and GOG count the
+// same way. Without another listing a paid LC link still hides the title.
+test('a title cross-listed on F95, Steam or GOG stays visible without Games+ access', async () => {
+  const visible = await visibleTitles()
+  expect(visible).toContain('Paid LC also on F95')
+  expect(visible).toContain('Null-tier LC also on Steam')
+  expect(visible).toContain('Paid LC also on GOG')
+  expect(visible).not.toContain('Atlas linked to paid LC')
 })
 
 test('a NULL tier is hidden, via three-valued logic rather than an explicit branch', async () => {

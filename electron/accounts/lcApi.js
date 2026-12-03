@@ -7,7 +7,7 @@
 // name. The rank name cannot answer the question anyway: Plus can be bought
 // with forum points, so a "Lewd Member" can have it.
 //
-// Every key is rate limited per account (60/h for Registered up to 3000/h), so
+// Every key is rate limited per account (60/h for Registered up to 10,000/h), so
 // callers cache the answer; nothing here retries on its own.
 
 const axios = require('axios')

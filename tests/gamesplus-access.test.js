@@ -115,6 +115,58 @@ describe('banner candidate chain', () => {
   })
 })
 
+// A Games+ title that is also on F95/Steam/GOG is listed without access (see
+// lewdcorner-tier.test.js). What it must not carry is its LewdCorner side.
+describe('LewdCorner details of a games+ row', () => {
+  const row = (tier) => ({
+    lc_id: 11,
+    f95_id: 22,
+    lewdcornerTier: tier,
+    siteUrl: 'https://f95zone.to/threads/22/',
+    lewdCornerSiteUrl: 'https://lewdcorner.com/threads/11/',
+    lewdcornerTags: 'lc-only-tag',
+    lewdcornerPrefixes: 'Plus',
+    lewdcornerRating: 4.5,
+    lewdcornerLikes: 9,
+    lewdcornerViews: 90,
+    lewdcornerThreadUpdated: '2026-01-01',
+    lewdcornerRegisterDate: '2025-01-01',
+  })
+
+  it('are dropped without access, and the row says so', () => {
+    access = false
+    const game = gate.withholdLcDetails(row('VIP'))
+    for (const key of ['lewdCornerSiteUrl', 'lewdcornerTags', 'lewdcornerPrefixes', 'lewdcornerRating',
+      'lewdcornerLikes', 'lewdcornerViews', 'lewdcornerThreadUpdated', 'lewdcornerRegisterDate']) {
+      expect(game[key]).toBeNull()
+    }
+    expect(game.lcWithheld).toBe(true)
+    expect(game.siteUrl).toBe('https://f95zone.to/threads/22/')
+    // The id stays: the update check and the lcLinks refusal both key on it.
+    expect(game.lc_id).toBe(11)
+  })
+
+  it('drop a LewdCorner siteUrl but keep any other', () => {
+    access = false
+    const game = gate.withholdLcDetails({ ...row('VIP'), siteUrl: 'https://lewdcorner.com/threads/11/', site_url: 'https://lewdcorner.com/threads/11/' })
+    expect(game.siteUrl).toBeNull()
+    expect(game.site_url).toBeNull()
+  })
+
+  it('are kept with access, or for a Free row', () => {
+    expect(gate.withholdLcDetails(row('VIP')).lewdCornerSiteUrl).toBe('https://lewdcorner.com/threads/11/')
+    access = false
+    const free = gate.withholdLcDetails(row('Free'))
+    expect(free.lewdCornerSiteUrl).toBe('https://lewdcorner.com/threads/11/')
+    expect(free.lcWithheld).toBeUndefined()
+  })
+
+  it('are stripped on every game row the games IPC sends', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'electron', 'ipc', 'games.js'), 'utf8')
+    expect(source).toMatch(/withholdLcDetails\(withholdLcMediaCandidates\(applyMediaSources\(/)
+  })
+})
+
 describe('Free-thread allowlist (every road asks isLcMediaAllowed)', () => {
   beforeEach(() => gate.invalidateLcMediaAllowlist())
 

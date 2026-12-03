@@ -60,9 +60,11 @@ describe('catalog_index thread_publish_ms = F95 date, LC register date as fallba
     await raw(`INSERT OR REPLACE INTO f95_zone_data
                (f95_id, atlas_id, thread_publish_date, thread_updated)
                VALUES (?, ?, ?, ?)`, [50003, 99003, null, '2024-11-10'])
+    // A Free thread: a games+ (or untiered) LC thread on an F95 title gives the
+    // tile none of its dates (catalogIndex withoutGamesPlusLcFields).
     await raw(`INSERT OR REPLACE INTO lewdcorner_data
-               (lc_id, atlas_id, register_date, thread_updated)
-               VALUES (?, ?, ?, ?)`, [60003, 99003, '2022-09-08', '2024-11-10'])
+               (lc_id, atlas_id, register_date, thread_updated, tier)
+               VALUES (?, ?, ?, ?, ?)`, [60003, 99003, '2022-09-08', '2024-11-10', 'Free'])
     await rebuildCatalogIndex()
     const row = await rawGet(
       `SELECT thread_publish_ms FROM catalog_index WHERE catalog_key = 'atlas:99003'`)
