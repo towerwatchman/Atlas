@@ -332,9 +332,6 @@ function registerMediaAuthHeaders() {
         try {
           const cookie = accountStore.getCookieHeaderForUrl(details.url)
           if (cookie) setRequestHeader(headers, 'Cookie', cookie)
-          // Only set without a LewdCorner login; see getLcApiAuthHeaderForUrl.
-          const apiAuth = accountStore.getLcApiAuthHeaderForUrl(details.url)
-          if (apiAuth) setRequestHeader(headers, 'Authorization', apiAuth)
         } catch (err) {
           /* no account configured — proceed without cookie */
         }

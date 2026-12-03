@@ -72,6 +72,16 @@ test('Clear key removes the key and brings the form back', async () => {
   expect(screen.getByText(/get an api key/i)).toBeDefined()
 })
 
+test('both states say images and download links still need the login', async () => {
+  const note = /images and\s+download links still need the LewdCorner login/i
+  await renderSettled()
+  expect(screen.getByText(note)).toBeDefined()
+  cleanup()
+  status = { hasKey: true, keysPage: KEYS_PAGE, username: 'u', rank: 'Lewd Member', canViewPlus: true }
+  await renderSettled()
+  expect(screen.getByText(note)).toBeDefined()
+})
+
 test('a key alone, with no forum login, shows the Games+ switch', async () => {
   status = { hasKey: true, keysPage: KEYS_PAGE, username: 'u', rank: 'Lewd Member', canViewPlus: true }
   api.getLcUserTier.mockResolvedValue({ tier: 'VIP' })

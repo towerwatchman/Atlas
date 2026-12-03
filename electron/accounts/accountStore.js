@@ -40,8 +40,9 @@ const cookieHeaderCache = Object.create(null)
 let lcTierCache = null
 // LewdCorner API key (Settings > Accounts), stored beside the accounts as
 // store.lewdcornerApi = { keyEnc, username, rank, canViewPlus, checkedAt, error }.
-// The key is held decrypted only for the synchronous header hook, like the
-// cookie headers above. lcApiPlus is the last v1/me answer, or null with no
+// The key goes to lu-api only. It is no use on images: the API's own covers
+// are public, and the forum attachments AtlasDB lists need the login's
+// session, which a key does not open (LewdCorner's API docs). lcApiPlus is the last v1/me answer, or null with no
 // key or no answer yet; a known answer outranks the scraped tier.
 let lcApiKeyCache = ''
 let lcApiPlus = null
@@ -545,17 +546,6 @@ async function verifyLcApiAccessNow({ force }) {
   return result.ok ? { ok: true } : { ok: false, error: result.error }
 }
 
-// Sent on LewdCorner media requests only when there is no logged-in session:
-// the cookie already authorizes them, and whether LewdCorner counts a keyed
-// image request against the key's hourly API limit is unknown. A key-only
-// setup has nothing else to offer the image host.
-function getLcApiAuthHeaderForUrl(url) {
-  if (!lcApiKeyCache || lcApiPlus === null) return ''
-  if (siteForUrl(url) !== 'lewdcorner' || !/^https:/i.test(String(url))) return ''
-  if (cookieHeaderCache.lewdcorner) return ''
-  return `Bearer ${lcApiKeyCache}`
-}
-
 // Scrape the user's LewdCorner tier (homepage banner → rank-card → thread
 // probe pipeline) and persist the result in the encrypted blob. Safe to call
 // on startup or on re-link. Only operates on the LewdCorner stored account
@@ -661,5 +651,4 @@ module.exports = {
   setLcApiKey,
   clearLcApiKey,
   verifyLcApiAccess,
-  getLcApiAuthHeaderForUrl,
 }

@@ -51,8 +51,16 @@ async function fetchLcMe(apiKey, { http = axios } = {}) {
     return { ok: false, code: 'network', error: `Could not reach LewdCorner: ${err.message || err}` }
   }
   const status = Number(response?.status)
-  if (status === 401 || status === 403) {
+  // Both mean this key gets no answers; the docs split them like this.
+  if (status === 401) {
     return { ok: false, code: 'invalid_key', error: 'LewdCorner rejected this API key. It may have been revoked.' }
+  }
+  if (status === 403) {
+    return {
+      ok: false,
+      code: 'invalid_key',
+      error: 'LewdCorner refused API access for this account: its rank has no API access, or access was suspended.',
+    }
   }
   if (status === 429) {
     const header = response?.headers?.['retry-after']

@@ -2,6 +2,18 @@ import { useState } from 'react'
 
 const DEFAULT_KEYS_PAGE = 'https://lewdcorner.com/latest-updates/api-keys'
 
+// The API answers who you are and whether you have Plus, and nothing else Atlas
+// needs: it has no download links, and the forum art AtlasDB lists loads only
+// with the login's session. Said on the card in both states, because a key-only
+// setup otherwise looks broken (Games+ titles listed with no images).
+const LoginStillNeeded = () => (
+  <p className="text-xs text-text/60">
+    <i className="fas fa-info-circle mr-1" />
+    The API only checks your account and Plus access. LewdCorner images and
+    download links still need the LewdCorner login above.
+  </p>
+)
+
 // LewdCorner API key, under the LewdCorner card in Settings > Accounts. The
 // key answers "can this account see Plus" from LewdCorner itself, so it works
 // with or without the login above; the login is still what fetches download
@@ -66,6 +78,7 @@ const LcApiKey = ({ status, onChange }) => {
           </div>
           {status.error && <div className="text-danger mt-1">{status.error}</div>}
           {error && <div className="text-danger mt-1">{error}</div>}
+          <div className="mt-1"><LoginStillNeeded /></div>
         </div>
         <button
           onClick={handleClear}
@@ -88,6 +101,7 @@ const LcApiKey = ({ status, onChange }) => {
         Lets Atlas ask LewdCorner directly whether your account has Plus, instead
         of loading forum pages to work it out. Stored encrypted on this device.
       </p>
+      <LoginStillNeeded />
       <div className="flex flex-col sm:flex-row gap-2">
         <input
           type="password"

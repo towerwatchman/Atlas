@@ -8,8 +8,8 @@ import { test, expect, vi, describe, beforeEach, afterEach } from 'vitest'
 //   * the store: a key gives access on its own, a rejected key is never saved,
 //     clearing it reports like a sign-out, a key skips the scrape, a revoked
 //     key falls back to it, a 429 keeps the last answer and backs off;
-//   * the image header: the key is sent to lewdcorner.com only, and only when
-//     there is no login cookie to do the job.
+//   * the key goes to lu-api only, never onto image requests (the API's
+//     covers are public; AtlasDB's attachment art needs the login's session).
 //
 // accountStore is loaded with electron / xenforoAuth / browserLogin / lcApi
 // stubbed through Module._load, as in accounts-lc-tier-reset.test.js.
@@ -263,30 +263,25 @@ describe('accountStore LewdCorner API key', () => {
     expect(stubs.fetchLcMe).toHaveBeenCalledTimes(1)
   })
 
-  test('the key goes on lewdcorner.com media only, and only with no login cookie', async () => {
+  test('the key is not handed to the image hooks: the store exports no way to read it', async () => {
     const store = freshStore()
     store.init(dataDir, {})
-    expect(store.getLcApiAuthHeaderForUrl(IMG)).toBe('')
-
     await store.setLcApiKey(KEY)
-    expect(store.getLcApiAuthHeaderForUrl(IMG)).toBe(`Bearer ${KEY}`)
-    expect(store.getLcApiAuthHeaderForUrl('https://attachments.f95zone.to/a.webp')).toBe('')
-    expect(store.getLcApiAuthHeaderForUrl('https://evil.example/lewdcorner.com/a.webp')).toBe('')
-    expect(store.getLcApiAuthHeaderForUrl(IMG.replace('https:', 'http:'))).toBe('')
-
-    seedLogin(dataDir)
-    const withLogin = freshStore()
-    withLogin.init(dataDir, {})
-    expect(withLogin.getLcApiAuthHeaderForUrl(IMG)).toBe('')
+    // Every zero-argument export, plus the per-URL lookups the image hooks use.
+    const answers = Object.entries(store)
+      .filter(([, fn]) => typeof fn === 'function' && fn.length === 0)
+      .map(([name, fn]) => (/^(clear|refresh|verify)/.test(name) ? null : fn()))
+    answers.push(store.getCookieHeaderForUrl(IMG), store.refererForUrl(IMG))
+    expect(JSON.stringify(answers)).not.toContain(KEY)
   })
 })
 
 describe('API key wiring', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf-8')
 
-  test('the renderer image hook and the axios downloader both attach it', () => {
-    expect(read('electron/main.js')).toMatch(/getLcApiAuthHeaderForUrl\(details\.url\)/)
-    expect(read('electron/imageUtils.js')).toMatch(/getLcApiAuthHeaderForUrl\?\.\(url\)/)
+  test('neither image path sends an Authorization header', () => {
+    expect(read('electron/main.js')).not.toMatch(/'Authorization'|lcApi/)
+    expect(read('electron/imageUtils.js')).not.toMatch(/Authorization|lcApi/)
   })
 
   test('the bridge can set and clear the key but has no call that returns it', () => {
