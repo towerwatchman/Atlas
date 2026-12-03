@@ -53,6 +53,39 @@ module.exports = function registerAccountsHandlers(ctx) {
     }
   })
 
+  // LewdCorner API key. Separate from the login above because it can stand
+  // alone: v1/me answers the Plus question with no cookie, and a member may
+  // prefer a revocable key to handing Atlas a password. The key goes in and
+  // never comes back out; the renderer only ever sees the status.
+  ipcMain.handle('lewdcorner-api-key-status', async () => {
+    try {
+      return accountStore.lcApiStatus()
+    } catch (err) {
+      console.error('lewdcorner-api-key-status error:', err)
+      return { hasKey: false }
+    }
+  })
+
+  // Saves only after LewdCorner accepts the key, so a typo is reported here.
+  ipcMain.handle('lewdcorner-api-key-set', async (event, { apiKey } = {}) => {
+    try {
+      return await accountStore.setLcApiKey(apiKey)
+    } catch (err) {
+      console.error('lewdcorner-api-key-set error:', err)
+      return { ok: false, error: err.message || 'Could not save the API key.' }
+    }
+  })
+
+  // The settings card's Clear button; lets a user replace or revoke a key.
+  ipcMain.handle('lewdcorner-api-key-clear', async () => {
+    try {
+      return accountStore.clearLcApiKey()
+    } catch (err) {
+      console.error('lewdcorner-api-key-clear error:', err)
+      return { ok: false, error: err.message }
+    }
+  })
+
   // ── Steam (owned-library) ──────────────────────────────────────────────────
   // Kept under the accounts IPC surface but backed by the separate steamStore.
 

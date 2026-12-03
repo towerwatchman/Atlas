@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { Fragment, useState, useEffect, useCallback } from 'react'
 import { useEscapeKey } from '../../hooks/useEscapeKey.js'
 import SteamConnect from './SteamConnect.jsx'
 import DownloadAccounts from './DownloadAccounts.jsx'
+import LcApiKey from './LcApiKey.jsx'
 
 // Sites Atlas can authenticate against for login-gated media. Steam is handled
 // separately below (OpenID + Web API key, not username/password), so it isn't
@@ -24,6 +25,9 @@ const Accounts = () => {
   const [doNotAutoResolve, setDoNotAutoResolve] = useState(false)
   // On by default: a verified Plus account sees games+ unless it opts out.
   const [showGamesPlus, setShowGamesPlus] = useState(true)
+  // LewdCorner API key status (never the key). Optional call: older preload
+  // bridges and test doubles without it just show no key.
+  const [lcApi, setLcApi] = useState({ hasKey: false })
 
   useEffect(() => {
     window.electronAPI.getConfig().then((config) => {
@@ -72,9 +76,14 @@ const Accounts = () => {
     try {
       const list = await window.electronAPI.listAccounts()
       setAccounts(Array.isArray(list) ? list : [])
-      // Fetch tier for the connected LewdCorner account.
+      let apiStatus = { hasKey: false }
+      try {
+        apiStatus = (await window.electronAPI.lcApiKeyStatus?.()) || apiStatus
+      } catch (_) { /* no key status — the panel shows the empty form */ }
+      setLcApi(apiStatus)
+      // Fetch tier for the connected LewdCorner account, or the API key's answer.
       const newLcTiers = {}
-      if (Array.isArray(list) && list.some((a) => a.connected && a.site === 'lewdcorner')) {
+      if (apiStatus.hasKey || (Array.isArray(list) && list.some((a) => a.connected && a.site === 'lewdcorner'))) {
         try {
           const t = await window.electronAPI.getLcUserTier()
           newLcTiers.lewdcorner = t?.tier || null
@@ -130,9 +139,11 @@ const Accounts = () => {
       <div className="flex flex-col gap-2">
         {ACCOUNT_SITES.map((site) => {
           const account = accountFor(site.id)
+          // An API key alone is enough to show the tier and the Games+ switch.
+          const lcSignedIn = site.id === 'lewdcorner' && Boolean(account || lcApi.hasKey)
           return (
+            <Fragment key={site.id}>
             <div
-              key={site.id}
               className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded border border-border bg-primary p-3 ${
                 site.enabled ? '' : 'opacity-60'
               }`}
@@ -149,7 +160,7 @@ const Accounts = () => {
                   ) : (
                     <span className="text-xs text-text/50">{site.hint}</span>
                   )}
-                  {account && site.id === 'lewdcorner' && tiers[site.id] && (
+                  {lcSignedIn && tiers[site.id] && (
                     <span
                       className={`inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded uppercase tracking-wide ${
                         tiers[site.id] === 'VIP'
@@ -166,7 +177,7 @@ const Accounts = () => {
                 </div>
               </div>
 
-              {account && site.id === 'lewdcorner' && (
+              {lcSignedIn && (
                 <label
                   className={`flex items-center gap-2 self-start sm:self-auto text-xs ${
                     tiers[site.id] === 'VIP' ? '' : 'opacity-60'
@@ -205,6 +216,8 @@ const Accounts = () => {
                 </button>
               ))}
             </div>
+            {site.id === 'lewdcorner' && <LcApiKey status={lcApi} onChange={loadAccounts} />}
+            </Fragment>
           )
         })}
 

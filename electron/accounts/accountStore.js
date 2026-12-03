@@ -21,6 +21,7 @@ const {
   scrapeLcUserTier,
 } = require('./xenforoAuth')
 const { loginWithBrowser } = require('./browserLogin')
+const lcApi = require('./lcApi')
 
 let storePath = null
 // On-disk shape: { [site]: { username, secretEnc (base64), updatedAt } }
@@ -37,6 +38,13 @@ const cookieHeaderCache = Object.create(null)
 // for display. Populated from the encrypted blob on init; updated by
 // verifyLcTier().
 let lcTierCache = null
+// LewdCorner API key (Settings > Accounts), stored beside the accounts as
+// store.lewdcornerApi = { keyEnc, username, rank, canViewPlus, checkedAt, error }.
+// The key is held decrypted only for the synchronous header hook, like the
+// cookie headers above. lcApiPlus is the last v1/me answer, or null with no
+// key or no answer yet; a known answer outranks the scraped tier.
+let lcApiKeyCache = ''
+let lcApiPlus = null
 
 // Successful-but-not-yet-saved logins, keyed by site. The Verify / browser-login
 // steps populate this; commitAccount() persists it without logging in again.
@@ -120,10 +128,23 @@ function rebuildCookieCache(reason = 'session') {
   emitGamesPlusAccessIfChanged(reason)
 }
 
+// A stored answer is trusted for the same window as a scraped tier, so an
+// offline start keeps the access it had; a startup check refreshes it hourly.
+function loadLcApiState() {
+  const entry = store.lewdcornerApi
+  lcApiKeyCache = entry ? (decrypt(entry.keyEnc || '') || '') : ''
+  lcApiPlus = null
+  if (lcApiKeyCache && typeof entry.canViewPlus === 'boolean' && entry.checkedAt
+    && Date.now() - entry.checkedAt < lcTierRecheckMs()) {
+    lcApiPlus = entry.canViewPlus
+  }
+}
+
 function init(dataDir, lewdcornerConfig) {
   storePath = path.join(dataDir, 'accounts.json')
   lcConfig = lewdcornerConfig || null
   load()
+  loadLcApiState()
   rebuildCookieCache()
 }
 
@@ -160,7 +181,10 @@ function refererForUrl(url) {
 
 // Synchronous tier lookup from the in-memory cache. Returns 'Free' | 'VIP' |
 // null (unknown / not checked yet). Used by the Browse SQL gate and UI.
+// The API's can_view_plus wins over the scraped tier: it is lewdcorner.com's
+// own answer, and it counts Plus bought with forum points, which no rank shows.
 function getLcUserTier() {
+  if (lcApiPlus !== null) return lcApiPlus ? 'VIP' : 'Free'
   return lcTierCache || null
 }
 
@@ -179,14 +203,16 @@ function setGamesPlusEnabled(enabled) {
 }
 
 // The one gate for games+ (non-Free LewdCorner) content: a signed-in LC
-// session, a verified Plus tier, and the setting on. The session is required
-// on its own because the tier outlives it in the store: a stored 'VIP' with no
-// cookie is not a login. Everyone else gets the Free-thread view, which also
-// means Atlas never requests a games+ thread's media or links.
+// session or an API key LewdCorner has confirmed, a verified Plus tier, and
+// the setting on. The login is required on its own because the scraped tier
+// outlives it in the store: a stored 'VIP' with no cookie is not a login. A
+// key's yes is: it is dropped the moment LewdCorner rejects the key.
+// Everyone else gets the Free-thread view, which also means Atlas never
+// requests a games+ thread's media or links.
 function hasGamesPlusAccess() {
   return gamesPlusEnabled
     && getLcUserTier() === 'VIP'
-    && Boolean(cookieHeaderCache.lewdcorner)
+    && (Boolean(cookieHeaderCache.lewdcorner) || lcApiPlus === true)
 }
 
 // Access flips on login, logout, a tier check or the setting. Listeners (the
@@ -400,6 +426,136 @@ async function refreshAllAccounts() {
   }
 }
 
+function lcTierRecheckMs() {
+  const recheckDays = Number(lcConfig?.lcTierRecheckDays)
+  return (Number.isFinite(recheckDays) ? recheckDays : 30) * 24 * 60 * 60 * 1000
+}
+
+// ── LewdCorner API key ────────────────────────────────────────────────────────
+
+// v1/me at most hourly outside a forced check (verifyLcApiAccess), and never
+// before LewdCorner's Retry-After has run out.
+const LC_API_RECHECK_MS = 60 * 60 * 1000
+let lcApiRetryAt = 0
+let lcApiCheckInFlight = null
+
+// What the settings card shows. Never includes the key itself.
+function lcApiStatus() {
+  const entry = store.lewdcornerApi
+  if (!entry || !lcApiKeyCache) return { hasKey: false, keysPage: lcApi.API_KEYS_PAGE }
+  return {
+    hasKey: true,
+    keysPage: lcApi.API_KEYS_PAGE,
+    username: entry.username || null,
+    rank: entry.rank || null,
+    canViewPlus: lcApiPlus,
+    checkedAt: entry.checkedAt || null,
+    error: entry.error || null,
+  }
+}
+
+function persistLcApiEntry(fields) {
+  store.lewdcornerApi = { ...(store.lewdcornerApi || {}), ...fields, updatedAt: Date.now() }
+  persist()
+}
+
+// Checked against v1/me before it is stored, so a typo is reported at once
+// instead of surfacing later as missing Games+ content.
+async function setLcApiKey(apiKey) {
+  if (!encryptionAvailable()) {
+    return {
+      ok: false,
+      error:
+        'Secure credential storage is unavailable on this system, so the API ' +
+        'key cannot be saved safely. (On Linux this usually means no keyring is set up.)',
+    }
+  }
+  const key = String(apiKey || '').trim()
+  const result = await lcApi.fetchLcMe(key)
+  if (!result.ok) return { ok: false, error: result.error }
+  store.lewdcornerApi = {}
+  persistLcApiEntry({
+    keyEnc: encrypt(key),
+    username: result.me.username,
+    rank: result.me.rank,
+    canViewPlus: result.me.canViewPlus,
+    checkedAt: Date.now(),
+    error: null,
+  })
+  lcApiKeyCache = key
+  lcApiPlus = result.me.canViewPlus
+  lcApiRetryAt = 0
+  emitGamesPlusAccessIfChanged('tier-check')
+  return { ok: true, status: lcApiStatus() }
+}
+
+// Clearing the key is a sign-out for whatever access it gave, so it reports
+// like removing the account: open windows drop games+ art straight away.
+function clearLcApiKey() {
+  if (store.lewdcornerApi) {
+    delete store.lewdcornerApi
+    persist()
+  }
+  lcApiKeyCache = ''
+  lcApiPlus = null
+  lcApiRetryAt = 0
+  emitGamesPlusAccessIfChanged('account-removed')
+  return { ok: true, status: lcApiStatus() }
+}
+
+// A busy or unreachable API keeps the last answer; only a rejected key drops
+// it, which hands the decision back to the logged-in tier check. Calls join
+// one in flight, forced or not: two v1/me answers a second apart are the same.
+function verifyLcApiAccess({ force = false } = {}) {
+  if (lcApiCheckInFlight) return lcApiCheckInFlight
+  const run = verifyLcApiAccessNow({ force })
+    .finally(() => { if (lcApiCheckInFlight === run) lcApiCheckInFlight = null })
+  lcApiCheckInFlight = run
+  return run
+}
+
+async function verifyLcApiAccessNow({ force }) {
+  const entry = store.lewdcornerApi
+  if (!entry || !lcApiKeyCache) return { ok: false, error: 'No API key saved.' }
+  if (Date.now() < lcApiRetryAt) return { ok: lcApiPlus !== null, fromCache: true }
+  if (!force && lcApiPlus !== null && entry.checkedAt && Date.now() - entry.checkedAt < LC_API_RECHECK_MS) {
+    return { ok: true, fromCache: true }
+  }
+  const keyAtStart = lcApiKeyCache
+  const result = await lcApi.fetchLcMe(keyAtStart)
+  // The key was cleared or replaced while the call ran; its answer is stale.
+  if (!store.lewdcornerApi || lcApiKeyCache !== keyAtStart) return { ok: false, error: 'API key changed.' }
+  if (result.ok) {
+    lcApiPlus = result.me.canViewPlus
+    persistLcApiEntry({
+      username: result.me.username,
+      rank: result.me.rank,
+      canViewPlus: result.me.canViewPlus,
+      checkedAt: Date.now(),
+      error: null,
+    })
+  } else if (result.code === 'invalid_key') {
+    lcApiPlus = null
+    persistLcApiEntry({ canViewPlus: null, error: result.error })
+  } else {
+    if (result.code === 'rate_limited') lcApiRetryAt = Date.now() + result.retryAfterMs
+    persistLcApiEntry({ error: result.error })
+  }
+  emitGamesPlusAccessIfChanged('tier-check')
+  return result.ok ? { ok: true } : { ok: false, error: result.error }
+}
+
+// Sent on LewdCorner media requests only when there is no logged-in session:
+// the cookie already authorizes them, and whether LewdCorner counts a keyed
+// image request against the key's hourly API limit is unknown. A key-only
+// setup has nothing else to offer the image host.
+function getLcApiAuthHeaderForUrl(url) {
+  if (!lcApiKeyCache || lcApiPlus === null) return ''
+  if (siteForUrl(url) !== 'lewdcorner' || !/^https:/i.test(String(url))) return ''
+  if (cookieHeaderCache.lewdcorner) return ''
+  return `Bearer ${lcApiKeyCache}`
+}
+
 // Scrape the user's LewdCorner tier (homepage banner → rank-card → thread
 // probe pipeline) and persist the result in the encrypted blob. Safe to call
 // on startup or on re-link. Only operates on the LewdCorner stored account
@@ -425,6 +581,13 @@ function verifyLcTier({ force = false } = {}) {
 }
 
 async function verifyLcTierNow({ force = false } = {}) {
+  // An API key answers without scraping anything; the scrape below is only
+  // for logins without a key, or a key LewdCorner has stopped accepting.
+  if (store.lewdcornerApi) {
+    await verifyLcApiAccess({ force })
+    if (lcApiPlus !== null) return { ok: true, tier: getLcUserTier(), fromApi: true }
+  }
+
   const entry = store.lewdcorner
   if (!entry) return { ok: false, error: 'No account configured.' }
 
@@ -437,9 +600,7 @@ async function verifyLcTierNow({ force = false } = {}) {
   // last checked; once it goes stale the next non-forced check re-scrapes.
   // Re-login still nulls the tier (commitAccount / ensureFreshCookies) so a
   // fresh session is never shown a tier computed against an expired one.
-  const recheckDays = Number(lcConfig?.lcTierRecheckDays)
-  const recheckMs = (Number.isFinite(recheckDays) ? recheckDays : 30) * 24 * 60 * 60 * 1000
-  if (!force && secret.tier && secret.tierCheckedAt && Date.now() - secret.tierCheckedAt < recheckMs) {
+  if (!force && secret.tier && secret.tierCheckedAt && Date.now() - secret.tierCheckedAt < lcTierRecheckMs()) {
     return { ok: true, tier: secret.tier, fromCache: true }
   }
 
@@ -496,4 +657,9 @@ module.exports = {
   refreshAllAccounts,
   verifyLcTier,
   siteForUrl,
+  lcApiStatus,
+  setLcApiKey,
+  clearLcApiKey,
+  verifyLcApiAccess,
+  getLcApiAuthHeaderForUrl,
 }

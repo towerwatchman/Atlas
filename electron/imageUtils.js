@@ -22,6 +22,9 @@ function withAuthCookie(url, headers) {
   try {
     const cookie = accountStore.getCookieHeaderForUrl(url)
     if (cookie) return { ...headers, Cookie: cookie }
+    // A LewdCorner API key stands in when there is no login, as in main.js.
+    const apiAuth = accountStore.getLcApiAuthHeaderForUrl?.(url)
+    if (apiAuth) return { ...headers, Authorization: apiAuth }
   } catch (err) {
     /* no account / store not ready — send unauthenticated */
   }
