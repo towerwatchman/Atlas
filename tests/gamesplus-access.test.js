@@ -324,8 +324,14 @@ describe('Browse gate', () => {
     }
   })
 
-  it('defaults "Show Games+ content" to on', () => {
+  it('defaults "Show Games+ content" to off: games+ is opt-in', () => {
     const { buildDefaultConfig } = require('../electron/config/configSchema.js')
-    expect(buildDefaultConfig('').LewdCorner.showGamesPlus).toBe(true)
+    expect(buildDefaultConfig('').LewdCorner.showGamesPlus).toBe(false)
+  })
+
+  it('treats a missing or unreadable setting as off, and only true/"true" as on', () => {
+    const src = read('electron/accounts/accountStore.js')
+    expect(src).toMatch(/let gamesPlusEnabled = false/)
+    expect(src).toMatch(/gamesPlusEnabled = enabled === true \|\| enabled === 'true'/)
   })
 })

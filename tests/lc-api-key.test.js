@@ -152,6 +152,7 @@ describe('accountStore LewdCorner API key', () => {
   test('a Plus key gives games+ access with no login, and the status never carries the key', async () => {
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     expect(store.hasGamesPlusAccess()).toBe(false)
 
     const result = await store.setLcApiKey(`  ${KEY}  `)
@@ -163,9 +164,18 @@ describe('accountStore LewdCorner API key', () => {
     expect(store.lcApiStatus()).toMatchObject({ hasKey: true, canViewPlus: true, rank: 'Lewd Member' })
   })
 
+  test('a Plus key gives nothing until the user opts in: the setting defaults off', async () => {
+    const store = freshStore()
+    store.init(dataDir, {})
+    await store.setLcApiKey(KEY)
+    expect(store.getLcUserTier()).toBe('VIP')
+    expect(store.hasGamesPlusAccess()).toBe(false)
+  })
+
   test('the setting still switches a key\'s access off', async () => {
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     store.setGamesPlusEnabled(false)
     expect(store.hasGamesPlusAccess()).toBe(false)
@@ -177,6 +187,7 @@ describe('accountStore LewdCorner API key', () => {
     seedLogin(dataDir)
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     await store.verifyLcTier({ force: true })
     expect(store.getLcUserTier()).toBe('Free')
@@ -187,6 +198,7 @@ describe('accountStore LewdCorner API key', () => {
     stubs.fetchLcMe.mockResolvedValue({ ok: false, code: 'invalid_key', error: 'rejected' })
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     expect(await store.setLcApiKey(KEY)).toEqual({ ok: false, error: 'rejected' })
     expect(store.lcApiStatus().hasKey).toBe(false)
     expect(fs.existsSync(path.join(dataDir, 'accounts.json'))).toBe(false)
@@ -195,6 +207,7 @@ describe('accountStore LewdCorner API key', () => {
   test('clearing the key removes access and reports it like a sign-out', async () => {
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     const listener = vi.fn()
     store.onGamesPlusAccessChange(listener)
     await store.setLcApiKey(KEY)
@@ -212,6 +225,7 @@ describe('accountStore LewdCorner API key', () => {
     seedLogin(dataDir)
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     const result = await store.verifyLcTier({ force: true })
     expect(result).toMatchObject({ ok: true, tier: 'VIP', fromApi: true })
@@ -221,6 +235,7 @@ describe('accountStore LewdCorner API key', () => {
   test('a non-forced check within the hour reuses the answer', async () => {
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     await store.verifyLcTier()
     await store.verifyLcTier()
@@ -231,6 +246,7 @@ describe('accountStore LewdCorner API key', () => {
     seedLogin(dataDir)
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     expect(store.hasGamesPlusAccess()).toBe(true)
 
@@ -245,6 +261,7 @@ describe('accountStore LewdCorner API key', () => {
   test('a 429 keeps the last answer and holds off until Retry-After has passed', async () => {
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     stubs.fetchLcMe.mockResolvedValue({ ok: false, code: 'rate_limited', error: 'slow down', retryAfterMs: 60000 })
 
@@ -257,10 +274,12 @@ describe('accountStore LewdCorner API key', () => {
   test('a saved answer survives a restart without a network call', async () => {
     const first = freshStore()
     first.init(dataDir, {})
+    first.setGamesPlusEnabled(true)
     await first.setLcApiKey(KEY)
 
     const second = freshStore()
     second.init(dataDir, {})
+    second.setGamesPlusEnabled(true)
     expect(second.hasGamesPlusAccess()).toBe(true)
     expect(stubs.fetchLcMe).toHaveBeenCalledTimes(1)
   })
@@ -268,6 +287,7 @@ describe('accountStore LewdCorner API key', () => {
   test('the key is not handed to the image hooks: the store exports no way to read it', async () => {
     const store = freshStore()
     store.init(dataDir, {})
+    store.setGamesPlusEnabled(true)
     await store.setLcApiKey(KEY)
     // Every zero-argument export, plus the per-URL lookups the image hooks use.
     const answers = Object.entries(store)

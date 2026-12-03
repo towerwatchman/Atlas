@@ -190,16 +190,16 @@ function getLcUserTier() {
 }
 
 // Settings > Accounts "Show Games+ content". Held here beside the tier so the
-// synchronous SQL builders and the link gate read one answer. On by default:
-// a verified Plus account sees games+ unless the user opts out, the same way
-// lewdcorner.com shows the Games+ section to members who go looking for it.
-let gamesPlusEnabled = true
+// synchronous SQL builders and the link gate read one answer. Off until the
+// user ticks it, even for a verified Plus account: Atlas shows games+ and AI+
+// only to someone who asked for it, so nobody meets that content by default.
+let gamesPlusEnabled = false
 
 // Fed from config at startup and after every settings save (main.js), since
-// accountStore cannot read appConfig itself. ini round-trips booleans, but a
-// hand-edited 'false' string must still switch it off.
+// accountStore cannot read appConfig itself. ini may hand back the string
+// 'true'; anything else, missing or garbled included, stays off.
 function setGamesPlusEnabled(enabled) {
-  gamesPlusEnabled = enabled !== false && enabled !== 'false'
+  gamesPlusEnabled = enabled === true || enabled === 'true'
   emitGamesPlusAccessIfChanged('setting')
 }
 

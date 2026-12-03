@@ -102,12 +102,23 @@ test('a Standard account sees the games+ checkbox unticked and disabled', async 
   expect(box.disabled).toBe(true)
 })
 
-test('a Plus account sees the games+ checkbox ticked by default, and unticking saves it', async () => {
+test('a Plus account sees the games+ checkbox unticked by default (opt-in), and ticking saves it', async () => {
   withLcAccount('VIP')
+  await renderSettled(<Accounts />)
+  const box = screen.getByLabelText(/show games\+ content/i)
+  expect(box.checked).toBe(false)
+  expect(box.disabled).toBe(false)
+  await act(async () => { fireEvent.click(box) })
+  expect(saved?.LewdCorner.showGamesPlus).toBe(true)
+  expect(saved?.Resolve.showWindow).toBe(true)
+})
+
+test('a Plus account that opted in sees the box ticked, and unticking saves it', async () => {
+  withLcAccount('VIP')
+  storedConfig = { ...storedConfig, LewdCorner: { showGamesPlus: true } }
   await renderSettled(<Accounts />)
   const box = screen.getByLabelText(/show games\+ content/i)
   expect(box.checked).toBe(true)
   await act(async () => { fireEvent.click(box) })
   expect(saved?.LewdCorner.showGamesPlus).toBe(false)
-  expect(saved?.Resolve.showWindow).toBe(true)
 })

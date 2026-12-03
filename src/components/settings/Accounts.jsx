@@ -23,8 +23,8 @@ const Accounts = () => {
   // Named for the checkbox, not the setting: the box is ticked only when the
   // user has turned auto-resolve off, which is not the default.
   const [doNotAutoResolve, setDoNotAutoResolve] = useState(false)
-  // On by default: a verified Plus account sees games+ unless it opts out.
-  const [showGamesPlus, setShowGamesPlus] = useState(true)
+  // Opt-in: off until ticked, even for a verified Plus account.
+  const [showGamesPlus, setShowGamesPlus] = useState(false)
   // LewdCorner API key status (never the key). Optional call: older preload
   // bridges and test doubles without it just show no key.
   const [lcApi, setLcApi] = useState({ hasKey: false })
@@ -33,7 +33,7 @@ const Accounts = () => {
     window.electronAPI.getConfig().then((config) => {
       setShowResolveWindow(config?.Resolve?.showWindow === true)
       setDoNotAutoResolve(config?.Resolve?.manualResolve === true)
-      setShowGamesPlus(String(config?.LewdCorner?.showGamesPlus) !== 'false')
+      setShowGamesPlus(String(config?.LewdCorner?.showGamesPlus) === 'true')
     })
   }, [])
 

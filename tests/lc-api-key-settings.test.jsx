@@ -85,6 +85,7 @@ test('both states say images and download links still need the login', async () 
 test('a key alone, with no forum login, shows the Games+ switch', async () => {
   status = { hasKey: true, keysPage: KEYS_PAGE, username: 'u', rank: 'Lewd Member', canViewPlus: true }
   api.getLcUserTier.mockResolvedValue({ tier: 'VIP' })
+  api.getConfig = async () => ({ LewdCorner: { showGamesPlus: true } })
   await renderSettled()
   const box = screen.getByLabelText(/show games\+ content/i)
   expect(box.disabled).toBe(false)

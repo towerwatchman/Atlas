@@ -269,8 +269,9 @@ const buildDefaultConfig = (dataDir = '') => ({
     lcTierRecheckDays: 30,
     // Settings > Accounts "Show Games+ content". Only matters for a verified
     // Plus account; with it off, Plus behaves like Standard for games+ titles
-    // (hidden from Browse, no links, no LewdCorner media requests).
-    showGamesPlus: true,
+    // (hidden from Browse, no links, no LewdCorner media requests). Opt-in:
+    // off until the user ticks it.
+    showGamesPlus: false,
   },
   WindowBounds: {},
 })
