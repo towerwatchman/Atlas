@@ -5,6 +5,22 @@ Stable release history. Nightly builds are tracked in
 [LEGACY.CHANGELOG.md](./LEGACY.CHANGELOG.md), and the tag naming used before
 0.9.14 is explained in [legacy-tag-history.md](./legacy-tag-history.md).
 
+
+## 0.9.15
+
+- **fix**: The date range slider in Browse mode now filters results; the `custom` range was silently ignored. Date filters and sorts also pick up fallback options that match the catalog index fallback chains to keep ordering correct (#465).
+- **fix**: Deleting a game removes its rows from the download queue, collections, sort, GOG mapping and media cache tables. The startup sweep and database audit cover those tables, and the Downloads view is notified on both delete paths. Deleting a game or version no longer steals keyboard focus: confirm and alert dialogs on the detail page use Atlas style instead of native dialogs, and the delete runs in the background (#424, #216).
+- **fix**: F95 and LewdCorner previews now display correctly in Download mode when either source is the priority. Stream mode fell back to the old screen data when the new f95zone/LC screen tables were empty; Download mode had no fallback and fell through to Steam (#467).
+- **fix**: LewdCorner account checks now use updated eligibility and Plus-tier regexes, along with a banner-first tier check, remote config and a 30-day recheck window (#469, #474).
+- **feat**: New "Do not hide resolve window" toggle in Settings > Accounts. When on, the resolve window stays open so you can watch it and step in if it stalls. Stuck link resolves now time out in 2 minutes instead of 5.
+- **fix**: F95 captcha detection now looks for the hCaptcha container the gate page owns, and the download gate no longer auto-clicks while a captcha is present. A failed-check reload no longer restarts auto-clicking, the resolver window no longer opens a DevTools console over the page, and the window stays open for five minutes so you can solve it. The new "Do not auto-resolve masked link" toggle in Settings > Accounts leaves every click to you.
+- **changed**: The "Release Date" sort and the "Recently released" saved filter are replaced by a single "New Releases" sort in Browse and Library. It orders titles by when they appeared in the Atlas catalog, which doesn't get rewritten.
+- **feat**: New "Only new tiles" filter in the sidebar (Browse and Library):
+  - **Since last startup**: titles that entered the catalog since you last opened the client
+  - **Since last tracked**: titles that entered the catalog since you last pressed "Clear last tracked"
+- **feat**: A full catalog update now rebuilds the game index in the background and refreshes the library when it finishes. Settings > Database shows the rebuild state and keeps the Rebuild button disabled while it runs. A failed rebuild clears the Browse "building" state and leaves the index stale for the next launch.
+- **fix**: Schema setup no longer aborts the whole process when a single index statement fails.
+
 ## 0.9.14
 
 - **fix**: LewdCorner's shop path and selectors now ship with the app instead of `config.ini`, so installs still on the retired legacy LC shop page no longer show Plus as Standard.
