@@ -220,6 +220,26 @@ test('the index gate is conditional on user tier', () => {
   expect(builder).toContain(INDEX_PREDICATE)
 })
 
+// A Steam/GOG title with a Games+ LC thread is listed (see above) and its
+// computed source is still 'lewdcorner'. Without access the LewdCorner source
+// filter must not offer it: that filter is LewdCorner content, and only Free
+// threads are. Checked live on the tier, so the index needs no rebuild.
+test('without access the LewdCorner source filter keeps only Free threads (index path)', () => {
+  const { buildIndexWhere } = require('../electron/db/catalogIndex.js')
+  // Tests run with no account, so hasGamesPlusAccess() is false here.
+  const { where, params } = buildIndexWhere({}, { browseSource: 'lewdcorner' })
+  expect(where).toContain("ci.source = ? AND lct.tier = 'Free'")
+  expect(params).toContain('lewdcorner')
+  expect(buildIndexWhere({}, { browseSource: 'f95' }).where).not.toContain("ci.source = ? AND lct.tier")
+})
+
+test('without access the LewdCorner source filter keeps only Free threads (union path)', () => {
+  const source = read('electron', 'db', 'versions.js')
+  const idx = source.indexOf("catalog.source = ? AND catalog.lewdcornerTier = 'Free'")
+  expect(idx).toBeGreaterThan(-1)
+  expect(source.slice(Math.max(0, idx - 400), idx)).toMatch(/!hasGamesPlusAccess\(\)/)
+})
+
 test('the union gate is conditional on user tier', () => {
   const source = read('electron', 'db', 'versions.js')
   // Find the section around the union tier gate.

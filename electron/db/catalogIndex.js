@@ -75,10 +75,7 @@ const { withTransaction, isWriteLockBusy } = require('./writeLock')
 // cannot use an index) so the tag include/exclude filter is exact-token rather
 // than substring over tags_text. Reuses the ADD-COLUMN path so existing installs
 // migrate without a full DROP/CREATE.
-// 8: a title on F95/Steam/GOG whose LC thread is Games+ (not tier 'Free') no
-// longer takes LC tags, rating, dates, URL or the 'lewdcorner' source. Such a
-// title is listed without Games+ access, and the index is shared by every user.
-const CATALOG_INDEX_VERSION = 8
+const CATALOG_INDEX_VERSION = 7
 
 const CHUNK_SIZE = 2000
 
@@ -626,7 +623,7 @@ const ATLAS_SOURCE_QUERY = `
     l.lc_id, l.tags AS lc_tags, l.prefixes AS lc_prefixes,
     l.rating AS lc_rating, l.likes AS lc_likes,
     l.thread_updated AS lc_thread_updated, l.register_date AS lc_register_date,
-    l.site_url AS lc_site_url, l.tier AS lc_content_tier,
+    l.site_url AS lc_site_url,
     MIN(s.steam_id) AS steam_id,
     MIN(g.gog_id)   AS gog_id,
     MIN(s.release_date) AS steam_release_date,
@@ -645,29 +642,13 @@ const ATLAS_SOURCE_QUERY = `
   LEFT JOIN gog_data        g ON g.atlas_id = a.atlas_id
 `
 
-// The Browse gate lists a title with a Games+ LC thread to everyone when F95,
-// Steam or GOG list it too. The index cannot tell who is looking, so such a tile
-// is built from those other listings alone, as if the LC thread were not there.
-// lc_id is kept: the gate and a Plus user's detail page key on it.
-const withoutGamesPlusLcFields = (row) => {
-  const crossListed = row.f95_id != null || row.steam_id != null || row.gog_id != null
-  if (row.lc_id == null || row.lc_content_tier === 'Free' || !crossListed) return row
-  return {
-    ...row,
-    lc_tags: null, lc_prefixes: null, lc_rating: null, lc_likes: null,
-    lc_thread_updated: null, lc_register_date: null, lc_site_url: null,
-    lcHidden: true,
-  }
-}
-
-const projectAtlasRow = (fullRow, nowMs) => {
-  const row = withoutGamesPlusLcFields(fullRow)
+const projectAtlasRow = (row, nowMs) => {
   const threadUpdatedMs = parseDateToMs(row.thread_updated || row.lc_thread_updated)
   const threadPublishMs = parseDateToMs(row.thread_publish_date || row.lc_register_date)
   const releaseDateMs = parseDateToMs(row.release_date || row.steam_release_date)
   const source = row.f95_id != null
     ? 'f95'
-    : row.lc_id != null && !row.lcHidden
+    : row.lc_id != null
       ? 'lewdcorner'
       : row.steam_id != null ? 'steam' : 'atlas'
   const title = row.title == null ? null : String(row.title)
@@ -1073,7 +1054,6 @@ module.exports = {
   advanceWatermark,
   bootstrapLastSeenWatermarks,
   // exported for tests
-  projectAtlasRow,
   parseDateToMs,
   dateTier,
   extractSteamAppIds,
@@ -1120,8 +1100,8 @@ const buildIndexWhere = (search = {}, filters = {}) => {
   // while Settings > Accounts "Show Games+ content" is on.
   //
   // A title also listed on F95, Steam or GOG is not Games+ content, so it is
-  // listed regardless; the projection already left its LC metadata out, and the
-  // games IPC strips the LC link and art (gamesPlusGate withholdLcDetails).
+  // listed regardless. The games IPC strips its LC link, details and art
+  // (gamesPlusGate withholdLcDetails / withholdLcMediaCandidates).
   if (!hasGamesPlusAccess()) {
     parts.push(`(ci.lc_id IS NULL OR lct.tier = 'Free' OR ci.f95_id IS NOT NULL OR ci.steam_id IS NOT NULL OR ci.gog_id IS NOT NULL)`)
   }
@@ -1210,6 +1190,12 @@ const buildIndexWhere = (search = {}, filters = {}) => {
     // "Steam" means any tile that HAS a Steam link, not only tiles whose
     // computed source is steam — has_steam_link captures both.
     parts.push(`(ci.source = 'steam' OR ci.has_steam_link = 1 OR ci.steam_id IS NOT NULL)`)
+  } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
+    // A Steam/GOG title with a Games+ LC thread is listed without access (gate
+    // above) and its source is still 'lewdcorner'. Under this filter only Free
+    // threads count. Read live through lct, so no index rebuild is needed.
+    parts.push(`ci.source = ? AND lct.tier = 'Free'`)
+    params.push(browseSource)
   } else if (['f95', 'lewdcorner', 'atlas', 'gog'].includes(browseSource)) {
     parts.push('ci.source = ?')
     params.push(browseSource)

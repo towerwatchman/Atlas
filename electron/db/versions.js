@@ -1566,6 +1566,11 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
         OR catalog.external_ids LIKE '%"steam_id"%'
         OR catalog.siteUrl LIKE '%store.steampowered.com/app/%'
       )`);
+    } else if (browseSource === 'lewdcorner' && !hasGamesPlusAccess()) {
+      // Same as the index path: a Steam/GOG title listed despite a Games+ LC
+      // thread keeps source 'lewdcorner', but this filter shows Free threads only.
+      filterWhereParts.push(`catalog.source = ? AND catalog.lewdcornerTier = 'Free'`);
+      filterParams.push(browseSource);
     } else if (['f95', 'lewdcorner', 'atlas'].includes(browseSource)) {
       filterWhereParts.push('catalog.source = ?');
       filterParams.push(browseSource);
@@ -1816,11 +1821,7 @@ const getCatalogGamesFromUnion = (appPath, isDev, options = {}) => {
           ) AS local_record_id,
           CASE
             WHEN f95_zone_data.f95_id IS NOT NULL THEN 'f95'
-            -- Matches catalogIndex projectAtlasRow: a Games+ LC thread does not
-            -- make a Steam/GOG title a LewdCorner tile.
-            WHEN lewdcorner_data.lc_id IS NOT NULL
-              AND (lewdcorner_data.tier = 'Free' OR (MIN(steam_data.steam_id) IS NULL AND MIN(gog_data.gog_id) IS NULL))
-              THEN 'lewdcorner'
+            WHEN lewdcorner_data.lc_id IS NOT NULL THEN 'lewdcorner'
             WHEN MIN(steam_data.steam_id) IS NOT NULL THEN 'steam'
             ELSE 'atlas'
           END as source,
