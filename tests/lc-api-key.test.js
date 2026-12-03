@@ -38,6 +38,8 @@ describe('fetchLcMe', () => {
     const [url, options] = http.get.mock.calls[0]
     expect(url).toBe('https://lewdcorner.com/lu-api/v1/me')
     expect(options.headers.Authorization).toBe(`Bearer ${KEY}`)
+    // LewdCorner asks API clients to name themselves; axios's default does not.
+    expect(options.headers['User-Agent']).toMatch(/^Atlas\//)
   })
 
   test('a 401 or 403 is a rejected key', async () => {

@@ -15,6 +15,9 @@ const axios = require('axios')
 const API_BASE = 'https://lewdcorner.com/lu-api/v1'
 // Where a member creates a key. The settings page links here when none is saved.
 const API_KEYS_PAGE = 'https://lewdcorner.com/latest-updates/api-keys'
+// LewdCorner's best practices ask for a descriptive User-Agent so staff can
+// tell tools apart. Same string as Atlas's other requests (imageUtils.js).
+const USER_AGENT = 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)'
 
 // Loose on purpose: keys look like `lu6.10.<hex>` today, but rejecting a key
 // LewdCorner would accept because its format changed is worse than one wasted
@@ -42,7 +45,7 @@ async function fetchLcMe(apiKey, { http = axios } = {}) {
   let response
   try {
     response = await http.get(`${API_BASE}/me`, {
-      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'User-Agent': USER_AGENT },
       timeout: 15000,
       // Status handling is ours: a 401 is an answer, not an exception.
       validateStatus: () => true,
