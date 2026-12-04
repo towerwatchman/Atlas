@@ -5,7 +5,8 @@ import GogIcon from '../ui/GogIcon.jsx'
 const placementClasses = {
   sidebar: {
     wrapper: 'relative w-full',
-    menu: 'absolute left-[calc(100%+8px)] top-0 w-56',
+    // Grow upward from the bottom-group Add button to keep the menu on screen.
+    menu: 'absolute left-[calc(100%+8px)] bottom-0 w-56',
   },
   footer: {
     wrapper: 'relative justify-self-start',
