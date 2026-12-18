@@ -5,6 +5,10 @@ const fs = require('fs')
 const crypto = require('crypto')
 const axios = require('axios')
 const sharp = require('sharp')
+// Carries the project URL so a site operator seeing this traffic can find out
+// what it is. Derived from package.json's publish config (see config/appRepo.js)
+// rather than written out, so it follows the repo when the project changes hands.
+const { userAgent: ATLAS_USER_AGENT } = require('./config/appRepo')
 
 const accountStore = require('./accounts/accountStore')
 
@@ -133,7 +137,7 @@ const NOT_MODIFIED = Symbol("not-modified");
 async function conditionalFetchImage(url, { cache, extraHeaders } = {}) {
   await assertLcMediaAllowed(url);
   const headers = {
-    "User-Agent": "Atlas/1.0 (+https://github.com/towerwatchman/Atlas)",
+    "User-Agent": ATLAS_USER_AGENT,
     Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
     ...(extraHeaders || {}),
   };
@@ -812,7 +816,7 @@ async function downloadImages(
         responseType: "arraybuffer",
         maxRedirects: 5,
         headers: withAuthCookie(url, {
-          "User-Agent": "Atlas/1.0 (+https://github.com/towerwatchman/Atlas)",
+          "User-Agent": ATLAS_USER_AGENT,
           Accept: isVideo
             ? "video/webm,video/mp4,video/*,*/*;q=0.8"
             : "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",

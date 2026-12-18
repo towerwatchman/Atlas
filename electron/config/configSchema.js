@@ -106,6 +106,15 @@ const buildDefaultConfig = (dataDir = '') => ({
     minimizeToTray: false,
     checkForAppUpdatesOnStartup: true,
     appUpdateBranch: null,
+    // Whether the "What's New" modal opens after an update to a version that
+    // has release notes (release-notes.json). Default true, but the modal only
+    // appears when the developer actually wrote notes for the running version,
+    // so a release with nothing to say interrupts nobody regardless of this
+    // setting. Switching it off suppresses announcements; an entry the
+    // developer marked `critical` still shows, because the users who turned
+    // this off are the ones a silent breaking change would catch out. See
+    // src/utils/releaseNotes.js for the full rule.
+    showReleaseNotesOnStartup: true,
     showGameList: true,
     showFilterSidebar: false,
     sidePanelMode: 'games',

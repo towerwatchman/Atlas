@@ -7,23 +7,23 @@
 # checking that a reviewer is auto-requested.
 
 # Default: everything gets a maintainer look.
-*                           @towerwatchman
+*                           @CuddleBear92
 
 # The process boundary. A mistake in preload.js is a security mistake, not a
 # style one -- it decides what the renderer is allowed to ask the main process
 # to do.
-/electron/preload.js        @towerwatchman
-/electron/ipc/              @towerwatchman
-/electron/main.js           @towerwatchman
-/electron/rpc/              @towerwatchman
+/electron/preload.js        @CuddleBear92
+/electron/ipc/              @CuddleBear92
+/electron/main.js           @CuddleBear92
+/electron/rpc/              @CuddleBear92
 
 # Credential and account handling.
-/electron/accounts/         @towerwatchman
-/electron/downloads/credentialStore.js @towerwatchman
+/electron/accounts/         @CuddleBear92
+/electron/downloads/credentialStore.js @CuddleBear92
 
 # The rules themselves. Changing a gate should be as visible as breaking one.
-/.github/                   @towerwatchman
-/scripts/check-*.js         @towerwatchman
-/CONTRIBUTING.md            @towerwatchman
-/CLAUDE.md                  @towerwatchman
-/AGENTS.md                  @towerwatchman
+/.github/                   @CuddleBear92
+/scripts/check-*.js         @CuddleBear92
+/CONTRIBUTING.md            @CuddleBear92
+/CLAUDE.md                  @CuddleBear92
+/AGENTS.md                  @CuddleBear92

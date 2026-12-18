@@ -109,6 +109,10 @@ const { buildDefaultConfig, mergeWithDefaults } = require('./config/configSchema
 const recentlyDeleted = require('./library/recentlyDeleted')
 const { sanitizeConfigFile } = require('./config/configSanitizer')
 const { migrateActiveLayoutToFile, readActiveLayout, writeActiveLayout } = require('./config/bannerLayoutStore')
+// Not destructured: `isConfigured`/`owner`/`repo` are read at setFeedURL time
+// and reading them off the namespace keeps this call site obviously tied to the
+// one module that owns them.
+const appRepo = require('./config/appRepo')
 
 const { checkDbUpdates } = require('./db/updates')
 
@@ -770,12 +774,30 @@ function configureAppUpdateBranch(branch, { resetStatus = false } = {}) {
   // Assigning `.channel` also flips allowDowngrade to true internally, so set
   // allowDowngrade explicitly afterwards.
   autoUpdater.channel = isNightly ? 'nightly' : 'latest'
-  autoUpdater.setFeedURL({
-    provider: 'github',
-    owner: 'towerwatchman',
-    repo: 'Atlas',
-    channel: isNightly ? 'nightly' : 'latest',
-  })
+  // owner/repo come from package.json's `build.publish` via appRepo, NOT from
+  // literals here. A literal in this call is how the app came to poll a
+  // repository independently of the one electron-builder published to; see
+  // electron/config/appRepo.js for the full reasoning.
+  //
+  // When package.json carries no usable github publish config, skip setFeedURL
+  // entirely rather than passing nulls into electron-updater: a feed built from
+  // "https://github.com/null/null" resolves to a 404 that surfaces as a generic
+  // "could not check for updates", which tells whoever is debugging it nothing.
+  // One explicit log line beats a misleading error.
+  if (appRepo.isConfigured) {
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: appRepo.owner,
+      repo: appRepo.repo,
+      channel: isNightly ? 'nightly' : 'latest',
+    })
+  } else {
+    updaterLog(
+      'CONFIGURE',
+      'no github publish config in package.json build.publish;',
+      'app updates are disabled for this build',
+    )
+  }
 
   // electron-updater resolves & caches the provider lazily; setFeedURL already
   // resets clientPromise, but we also clear the check/result caches so a

@@ -21,6 +21,11 @@ const Interface = () => {
   const [showDebugConsole, setShowDebugConsole] = useState(false);
   const [checkForAppUpdatesOnStartup, setCheckForAppUpdatesOnStartup] =
     useState(true);
+  // Governs the "What's New" modal only. Independent of the update CHECK above:
+  // one decides whether Atlas looks for a new version, this decides whether it
+  // tells you what changed once you are running it.
+  const [showReleaseNotesOnStartup, setShowReleaseNotesOnStartup] =
+    useState(true);
   const [updateStatus, setUpdateStatus] = useState("idle");
   const [updateVersion, setUpdateVersion] = useState("");
   const [updatePercent, setUpdatePercent] = useState(0);
@@ -67,6 +72,9 @@ const Interface = () => {
       setShowDebugConsole(interfaceSettings.showDebugConsole || false);
       setCheckForAppUpdatesOnStartup(
         interfaceSettings.checkForAppUpdatesOnStartup ?? true,
+      );
+      setShowReleaseNotesOnStartup(
+        interfaceSettings.showReleaseNotesOnStartup ?? true,
       );
       if (interfaceSettings.appUpdateBranch === "stable" || interfaceSettings.appUpdateBranch === "nightly") {
         setAppUpdateBranch(interfaceSettings.appUpdateBranch);
@@ -227,6 +235,12 @@ const Interface = () => {
     const newVal = !checkForAppUpdatesOnStartup;
     setCheckForAppUpdatesOnStartup(newVal);
     saveSettings({ checkForAppUpdatesOnStartup: newVal });
+  };
+
+  const handleReleaseNotesOnStartupChange = () => {
+    const newVal = !showReleaseNotesOnStartup;
+    setShowReleaseNotesOnStartup(newVal);
+    saveSettings({ showReleaseNotesOnStartup: newVal });
   };
 
   const handleAppUpdateBranchChange = (e) => {
@@ -461,6 +475,22 @@ const Interface = () => {
       <p className="text-xs opacity-50 mb-2">
         Atlas will notify you about new versions, but updates are downloaded
         only when you choose.
+      </p>
+      <div className="border-t border-text opacity-25 my-2"></div>
+
+      <div className="flex items-center mb-2">
+        <label className="flex-1">Show release notes after an update</label>
+        <input
+          type="checkbox"
+          className="mr-5"
+          checked={showReleaseNotesOnStartup}
+          onChange={handleReleaseNotesOnStartupChange}
+        />
+      </div>
+      <p className="text-xs opacity-50 mb-2">
+        Shown once per version, and only when that release has notes written for
+        it. Past notes stay available under About. Releases flagged as important
+        are shown even with this off.
       </p>
       <div className="border-t border-text opacity-25 my-2"></div>
 

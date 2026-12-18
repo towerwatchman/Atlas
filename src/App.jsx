@@ -7,6 +7,10 @@ import TopNav from './components/ui/TopNav.jsx'
 import AboutModal from './components/ui/AboutModal.jsx'
 import WelcomeTour from './components/ui/WelcomeTour.jsx'
 import WelcomePage, { WELCOME_SEEN_KEY } from './components/ui/WelcomePage.jsx'
+import ReleaseNotesModal from './components/ui/ReleaseNotesModal.jsx'
+import {
+  getReleaseNotes, markSeenVersion, readSeenVersion, shouldShowReleaseNotes,
+} from './utils/releaseNotes.js'
 import { atlasLogo } from './assets/icons/data.js'
 import coloredAtlasLogoUrl from './assets/images/atlas_logo_full.svg'
 import { getBannerTotalSize } from './components/library/bannerLayout/bannerLayoutSchema.js'
@@ -236,6 +240,18 @@ const App = () => {
   const [showWelcome, setShowWelcome] = useState(false)
   const ageNeedsPromptRef = useRef(false)
   const startTourAfterAgeRef = useRef(false)
+  // "What's New" modal. Opens at most once per version, and only when
+  // release-notes.json has an entry for the version actually running -- see
+  // utils/releaseNotes.js for the rule and why each clause of it is there.
+  //
+  // The gate is held in state rather than read inline because both of its
+  // inputs arrive asynchronously and from different places: `enabled` from
+  // config.ini (the bootstrap effect below) and the running version from
+  // useWindowState(). Deciding before both have landed would read a missing
+  // version as "no notes for this version" and never show the modal at all.
+  const [releaseNotesGate, setReleaseNotesGate] = useState(null)
+  const [releaseNotes, setReleaseNotes] = useState(null)
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
 
   const gridRef = useRef(null)
   const gameGridRef = useRef(null)
@@ -1704,6 +1720,67 @@ const App = () => {
     return () => { cancelled = true; window.removeEventListener('atlas:library-changed', onChanged) }
   }, [])
 
+  // Decides whether the "What's New" modal opens, once both the running version
+  // and the config gate are known. Runs once per launch: the seen-version is
+  // written on the same pass, so a re-render cannot reopen it.
+  useEffect(() => {
+    if (!version || !releaseNotesGate) return
+    const notes = getReleaseNotes(version)
+    if (!notes) return
+
+    const show = shouldShowReleaseNotes({
+      version,
+      seenVersion: readSeenVersion(window.localStorage),
+      isFirstRun: releaseNotesGate.isFirstRun,
+      enabled: releaseNotesGate.enabled,
+    })
+
+    if (show) {
+      setReleaseNotes(notes)
+      setReleaseNotesOpen(true)
+      return
+    }
+
+    // Not shown, but still marked seen on a first run. Without this the modal
+    // would be suppressed during the welcome sequence and then ambush the user
+    // on their second launch, which reads as a bug rather than as a greeting.
+    if (releaseNotesGate.isFirstRun) markSeenVersion(version, window.localStorage)
+  }, [version, releaseNotesGate])
+
+  // Dismissal is what marks the version seen. Deliberately not done at open
+  // time: a crash or a force-quit while the modal is up should leave the notes
+  // unread rather than silently consumed.
+  const handleReleaseNotesClose = useCallback(() => {
+    setReleaseNotesOpen(false)
+    if (version) markSeenVersion(version, window.localStorage)
+  }, [version])
+
+  // The modal's own checkbox writes straight to config.ini, so the choice holds
+  // for the next update rather than only for this session.
+  const handleToggleReleaseNotesOnStartup = useCallback((nextEnabled) => {
+    setReleaseNotesGate((prev) => (prev ? { ...prev, enabled: nextEnabled } : prev))
+    window.electronAPI.getConfig?.()
+      .then((config) => window.electronAPI.saveSettings({
+        ...config,
+        Interface: {
+          ...(config?.Interface || {}),
+          showReleaseNotesOnStartup: nextEnabled,
+        },
+      }))
+      .catch((err) => console.error('Failed to persist release notes preference:', err))
+  }, [])
+
+  // Reopen the running version's notes from the About modal. Does NOT clear the
+  // seen marker: this is a deliberate re-read, not an unread notice, so it must
+  // not cause the modal to reappear at the next launch.
+  const handleShowReleaseNotes = useCallback(() => {
+    const notes = getReleaseNotes(version)
+    if (!notes) return
+    setAboutOpen(false)
+    setReleaseNotes(notes)
+    setReleaseNotesOpen(true)
+  }, [version])
+
   // Replay the welcome tour from the About modal.
   const replayWelcomeTour = () => {
     firstRunTourRef.current = false
@@ -1790,6 +1867,15 @@ const App = () => {
         } catch {
           welcomeSeen = false
         }
+        // Captured here because this is where config.ini is already in hand.
+        // isFirstRun piggybacks on welcomeSeen rather than getting its own flag:
+        // "has never seen the welcome page" is the same population as "has
+        // nothing to catch up on".
+        setReleaseNotesGate({
+          enabled: config?.Interface?.showReleaseNotesOnStartup ?? true,
+          isFirstRun: !welcomeSeen,
+        })
+
         if (!welcomeSeen) {
           // Brand-new user (or one who has never seen the welcome page):
           // show the welcome page first; the age prompt (if needed) and the
@@ -3213,11 +3299,20 @@ const App = () => {
         onClose={() => setAboutOpen(false)}
         version={version}
         onReplayTour={replayWelcomeTour}
+        onShowReleaseNotes={getReleaseNotes(version) ? handleShowReleaseNotes : undefined}
       />
 
       <WelcomeTour
         open={showWelcomeTour}
         onClose={handleWelcomeTourClose}
+      />
+
+      <ReleaseNotesModal
+        open={releaseNotesOpen}
+        notes={releaseNotes}
+        showOnStartup={releaseNotesGate?.enabled ?? true}
+        onToggleShowOnStartup={handleToggleReleaseNotesOnStartup}
+        onClose={handleReleaseNotesClose}
       />
 
       <UpdateModal
@@ -3263,6 +3358,7 @@ const App = () => {
         blocked={
           Boolean(updateModalGame) || refreshLibraryModalOpen || libraryUpdateModalOpen ||
           updateAllOpen || aboutOpen || showWelcomeTour || showWelcome || nsfwPromptOpen ||
+          releaseNotesOpen ||
           Boolean(collectionModal) || Boolean(pendingCollectionDelete) || Boolean(bulkTagTarget)
         }
         onInstalled={(result) => {

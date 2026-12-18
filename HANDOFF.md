@@ -339,7 +339,7 @@ Unchanged. None of this is reachable from the working tree.
 - **Status check contexts are `checks` and `PR policy`** — not `CI`. The first is
   the job id in `ci.yml`; adding a `name:` to that job would silently break the
   ruleset.
-- **`@towerwatchman` needs write access** or CODEOWNERS does nothing. GitHub
+- **`@CuddleBear92` needs write access** or CODEOWNERS does nothing. GitHub
   ignores unresolvable owners with no error.
 - **Create labels:** `importer` (used by the issue template), `no-test-needed` and
   `no-changelog` (the PR-policy escape hatches — without them the hatches do not

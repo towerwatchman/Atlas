@@ -1,0 +1,55 @@
+{
+  "_README": [
+    "Release notes shown to users in the 'What's New' modal after they update.",
+    "",
+    "HOW TO ADD NOTES FOR A RELEASE:",
+    "  1. Add a key matching the version in package.json exactly, with no 'v'",
+    "     prefix (e.g. \"0.9.17\"). For a nightly, use the full version the",
+    "     workflow builds: \"0.9.17-nightly.461\".",
+    "  2. Fill in 'highlights'. That is the only required field.",
+    "  3. Commit it in the SAME pull request as the version bump, so a release",
+    "     can never ship pointing at notes that were not written yet.",
+    "",
+    "WHAT HAPPENS IF YOU ADD NOTHING:",
+    "  Nothing. No entry for a version means no popup for that version. This is",
+    "  the default and it is deliberate -- a routine bugfix release should not",
+    "  interrupt anyone. Only write an entry when there is something a user",
+    "  would actually want to be told.",
+    "",
+    "FIELDS:",
+    "  title      optional. Replaces the default \"What's New in <version>\".",
+    "  date       optional. ISO yyyy-mm-dd. Shown under the title.",
+    "  highlights required. Array of short strings, one per bullet. Keep each to",
+    "             roughly one line; this is a modal, not a changelog.",
+    "  notes      optional. One paragraph of plain text under the bullets, for",
+    "             context a bullet cannot carry (a migration, a breaking change).",
+    "  critical   optional, default false. Set true ONLY for something the user",
+    "             must act on or know about -- a data migration, a removed",
+    "             feature, a security fix. A critical entry is shown even to",
+    "             users who have switched the startup popup off, because the",
+    "             alternative is that the people most likely to be caught out",
+    "             are the ones who never hear about it. Do not set this for a",
+    "             feature announcement; it is a fire alarm, and it stops working",
+    "             the moment it is used for routine news.",
+    "",
+    "This file is bundled into the build, so notes are available offline and",
+    "cannot drift from the binary they describe. Keys are read verbatim and are",
+    "NOT sorted or semver-compared -- the modal only ever looks up the exact",
+    "version it is running. Old entries can stay here as a record; they cost one",
+    "unmatched key each and are what the About modal's history list reads.",
+    "",
+    "The example below documents the shape. Delete it or leave it -- 0.0.0 is",
+    "never a version Atlas runs, so it can never be shown.",
+    "",
+    "Keys starting with an underscore are ignored by the loader."
+  ],
+
+  "0.0.1": {
+    "title": "Atlas — Repo Change",
+    "date": "2026-01-01",
+    "highlights": [
+      "The repo for Atlas has moved to https://github.com/CuddleBear92/Atlas "
+    ],
+    "critical": false
+  }
+}

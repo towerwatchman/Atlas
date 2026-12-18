@@ -77,7 +77,13 @@ const LinkRow = ({ label, description, onClick, icon }) => (
   </button>
 )
 
-const AboutModal = ({ open, onClose, version, onReplayTour }) => {
+// `onShowReleaseNotes` is optional and the button is hidden when it or the
+// notes are absent. It exists so the release notes stay reachable after they
+// have been dismissed, and -- more to the point -- for users who switched the
+// startup popup off in Settings. Without a way back in, switching that setting
+// off would make every note the developer writes permanently unreadable, which
+// would quietly undo the reason for writing them.
+const AboutModal = ({ open, onClose, version, onReplayTour, onShowReleaseNotes }) => {
   const [showLicenses, setShowLicenses] = useState(false)
   useEscapeKey(onClose, open)
 
@@ -256,13 +262,24 @@ const AboutModal = ({ open, onClose, version, onReplayTour }) => {
           ) : (
             <span />
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-sm px-4 py-2 rounded-buttonTheme bg-accent hover:bg-accentHover text-white transition-colors"
-          >
-            Close
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onShowReleaseNotes && (
+              <button
+                type="button"
+                onClick={onShowReleaseNotes}
+                className="text-sm px-3 py-2 rounded-buttonTheme bg-button hover:bg-buttonHover transition-colors"
+              >
+                Release notes
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-sm px-4 py-2 rounded-buttonTheme bg-accent hover:bg-accentHover text-white transition-colors"
+            >
+              Close
+            </button>
+          </div>
         </div>
       </div>
     </div>

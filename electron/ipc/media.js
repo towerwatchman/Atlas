@@ -5,6 +5,10 @@ const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const axios = require('axios')
+// Carries the project URL so a site operator seeing this traffic can find out
+// what it is. Derived from package.json's publish config (see config/appRepo.js)
+// rather than written out, so it follows the repo when the project changes hands.
+const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
 const {
   downloadImages, withMediaAuthHeaders, buildBannerBaseName,
 } = require('../imageUtils')
@@ -1252,7 +1256,7 @@ module.exports = function registerMediaHandlers(ctx) {
         // disk image would fill the drive.
         maxContentLength: CUSTOM_PREVIEW_MAX_BYTES,
         headers: withMediaAuthHeaders(url, {
-          'User-Agent': 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)',
+          'User-Agent': ATLAS_USER_AGENT,
         }),
       })
 
@@ -1361,7 +1365,7 @@ module.exports = function registerMediaHandlers(ctx) {
         responseType: 'arraybuffer',
         maxRedirects: 5,
         headers: withMediaAuthHeaders(url, {
-          'User-Agent': 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)',
+          'User-Agent': ATLAS_USER_AGENT,
         }),
       })
       const totalLength = Number(response.headers?.['content-length']) || response.data?.length || 0

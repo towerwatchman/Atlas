@@ -11,13 +11,17 @@
 // callers cache the answer; nothing here retries on its own.
 
 const axios = require('axios')
+// Carries the project URL so a site operator seeing this traffic can find out
+// what it is. Derived from package.json's publish config (see config/appRepo.js)
+// rather than written out, so it follows the repo when the project changes hands.
+const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
 
 const API_BASE = 'https://lewdcorner.com/lu-api/v1'
 // Where a member creates a key. The settings page links here when none is saved.
 const API_KEYS_PAGE = 'https://lewdcorner.com/latest-updates/api-keys'
 // LewdCorner's best practices ask for a descriptive User-Agent so staff can
 // tell tools apart. Same string as Atlas's other requests (imageUtils.js).
-const USER_AGENT = 'Atlas/1.0 (+https://github.com/towerwatchman/Atlas)'
+const USER_AGENT = ATLAS_USER_AGENT
 
 // Loose on purpose: keys look like `lu6.10.<hex>` today, but rejecting a key
 // LewdCorner would accept because its format changed is worse than one wasted

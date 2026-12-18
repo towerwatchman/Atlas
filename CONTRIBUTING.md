@@ -222,3 +222,70 @@ One thing worth knowing: this repository automatically strips any attachment
 that isn't a `.png`, `.jpg`, or `.gif`. Paste logs as text into the log field
 rather than attaching a `.log` or `.zip`, or they will silently disappear from
 your issue. Screenshots are fine.
+
+---
+
+## Release notes and the "What's New" modal
+
+`release-notes.json` at the repo root holds the notes shown to users after they
+update. The file's own `_README` key documents every field; this section is the
+policy around it.
+
+**Adding notes is opt-in, per release.** No entry for a version means no modal
+for that version, and that is the default. A routine bugfix release should not
+interrupt anyone. Write an entry only when a user would want to be told
+something.
+
+**Add the entry in the same pull request as the version bump.** Not after. A
+release cut from a commit whose notes were "coming in a follow-up" ships with no
+notes at all, and there is no way to add them to a build that is already out —
+the file is bundled into the binary deliberately, so the notes can never
+describe a version other than the one running.
+
+**The version key must match `package.json` exactly**, with no `v` prefix.
+Nightlies use the full built version (`0.9.17-nightly.461`), which means a
+nightly entry is written for a build number the workflow has not produced yet;
+in practice notes are for stable releases.
+
+**`critical` is a fire alarm.** It overrides the user's "show release notes
+after an update" preference, which is the only thing in the app that does. Use
+it for a data migration, a removed feature, or a security fix — something a user
+has to know or act on. It does not override having already read the notes, so it
+cannot produce an undismissable modal. Using it for a feature announcement is
+how it stops working.
+
+The gating rule lives in `src/utils/releaseNotes.js` with a comment per clause,
+and `tests/release-notes.test.js` pins all of it. Change the rule there, not in
+the modal.
+
+---
+
+## The update feed
+
+Atlas checks for its own updates against the repository in `package.json`'s
+`build.publish`. That is the single source of truth, and it is canonical because
+electron-builder cannot publish without it being right — a wrong value fails the
+release run loudly in CI, rather than silently pointing the app at a repository
+nobody publishes to.
+
+`electron/config/appRepo.js` derives owner/repo from it for the main process and
+`src/utils/appRepo.js` does the same for the renderer. Everything else — the
+update feed, the About modal links, release-page URLs, the outbound User-Agent —
+comes off those two.
+
+**Do not write an owner or repo literal anywhere else.** That is the bug this
+structure exists to prevent: `setFeedURL` in `main.js` used to carry its own
+copy, and nothing kept the two in step. `tests/app-repo.test.js` asserts they
+agree.
+
+Two identifiers deliberately do NOT follow a change of owner:
+
+- `build.appId` (`com.towerwatchman.atlas`) — NSIS keys the installed app off
+  it. Change it and the next update installs side by side instead of upgrading,
+  leaving users with two copies of Atlas.
+- the Firefox extension's `browser_specific_settings.gecko.id` — changing it
+  makes the extension a different add-on, breaking the update path for everyone
+  who installed it from AMO.
+
+Both are opaque identifiers no user ever sees. Continuity is worth more than
+tidiness here; leave them alone.

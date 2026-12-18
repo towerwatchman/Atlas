@@ -2,8 +2,8 @@
   "name": "atlas",
   "version": "0.9.16",
   "author": {
-    "name": "towerwatchman",
-    "email": "towerwatchman@atlas.com"
+    "name": "CuddleBear92",
+    "email": "atlas@users.noreply.github.com"
   },
   "description": "Atlas: Open-source game and visual novel manager",
   "license": "SEE LICENSE IN LICENSE",
@@ -107,7 +107,7 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "towerwatchman",
+      "owner": "CuddleBear92",
       "repo": "Atlas",
       "releaseType": "release",
       "vPrefixedTagName": true

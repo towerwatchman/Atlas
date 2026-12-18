@@ -6,6 +6,12 @@ in [LEGACY.CHANGELOG.md](./LEGACY.CHANGELOG.md). From 0.9.14 a build is named fo
 the release it heads to; earlier labels mix the cycle and the candidate, as
 [legacy-tag-history.md](./legacy-tag-history.md) records.
 
+## Unreleased
+
+- **changed**: The update feed is now derived from `package.json`'s `build.publish` instead of a hardcoded owner/repo in `electron/main.js`. The two were independent copies, so they could disagree and leave the app checking a repository nothing was published to. Atlas now updates from `CuddleBear92/Atlas`.
+- **feat**: New "What's New" modal, shown once after Atlas updates to a version the developer wrote release notes for. Notes live in `release-notes.json`; a version with no entry shows nothing, which is the default. Settings > Interface has a "Show release notes after an update" toggle, and past notes stay reachable from About.
+
+
 ## 0.9.16-nightly.528
 
 - **fix(ui)**: the Add Game menu opens upward from the side rail and stays on screen.

@@ -6,6 +6,10 @@ const fsPromises = fs.promises
 const axios = require('axios')
 const sharp = require('sharp')
 const dbModule = require('./index')
+// Carries the project URL so a site operator seeing this traffic can find out
+// what it is. Derived from package.json's publish config (see config/appRepo.js)
+// rather than written out, so it follows the repo when the project changes hands.
+const { userAgent: ATLAS_USER_AGENT } = require('../config/appRepo')
 const getDb = () => dbModule.db
 const { toLocalAssetPath, getAssetBasePath, normalizePath, normalizeMediaStorageMode,
         remoteBannerExpression, buildBannerJoinClauses, buildBannerSelectFields } = require('./helpers')
@@ -340,7 +344,7 @@ const fetchSteamStoreAssetUrls = async (steamId) => {
       {
         timeout: 15000,
         headers: {
-          "User-Agent": "Atlas/1.0 (+https://github.com/towerwatchman/Atlas)",
+          "User-Agent": ATLAS_USER_AGENT,
           Accept: "application/json,*/*;q=0.8",
         },
       },
