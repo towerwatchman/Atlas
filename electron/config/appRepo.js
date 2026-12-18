@@ -27,6 +27,40 @@
 
 const pkg = require("../../package.json");
 
+// WHY TWO SOURCES, read in this order:
+//
+// `build.publish` is canonical, but it does not exist at runtime in a packaged
+// build. electron-builder DELETES the whole `build` field from the
+// package.json it writes into app.asar -- see `ignoredPackageMetadataProperties`
+// in app-builder-lib/out/fileTransformer.js, which lists "build" alongside
+// "dist" and "gitHead". It is a hardcoded set with no option to opt out.
+//
+// Reading `build.publish` alone therefore worked in dev (real file on disk) and
+// silently resolved to null in every packaged build. The symptom was not an
+// obvious one: main.js skips setFeedURL when nothing resolves, and
+// electron-updater then falls back to `resources/app-update.yml`, which
+// electron-builder generates from whatever the build was PUBLISHED to. So an
+// ordinary release still updated, by accident, from the right place -- while a
+// build published to one repo but intended to point at another (a handover
+// bridge build) would quietly keep checking the repo it was uploaded to, which
+// is the exact opposite of its purpose.
+//
+// `build.extraMetadata` is the fix. electron-builder deep-assigns it into the
+// packaged package.json BEFORE the cleanup pass, and a top-level key is not in
+// the ignore set, so `atlasRepo` survives where `build` does not. It is also
+// NOT affected by `--config.publish.*` overrides on the command line, which is
+// what makes "publish here, but point the app there" possible for a handover.
+//
+// The two are kept in step by scripts/check-app-repo.js, which fails
+// `npm run check` if they disagree. That check is the thing to keep: the
+// duplication is tolerable, undetected drift is not.
+function resolvePackagedRepo(atlasRepo) {
+  if (atlasRepo && atlasRepo.owner && atlasRepo.repo) {
+    return { owner: atlasRepo.owner, repo: atlasRepo.repo };
+  }
+  return null;
+}
+
 // electron-builder accepts `publish` as an object OR an array of providers
 // (one build can publish to several). Resolve the github entry out of either
 // shape rather than assuming the object form -- an array would otherwise read
@@ -42,15 +76,19 @@ function resolveGithubPublishConfig(publish) {
   return null;
 }
 
-const publishConfig = resolveGithubPublishConfig(pkg?.build?.publish);
+// extraMetadata first: in a packaged build it is the only one of the two that
+// is still there, and in a bridge build it is the only one that is right.
+const resolved =
+  resolvePackagedRepo(pkg?.atlasRepo) ||
+  resolveGithubPublishConfig(pkg?.build?.publish);
 
-// Deliberately null rather than a hardcoded fallback when the config is
-// missing or malformed. A fallback would be a second literal -- the exact
-// thing this module exists to eliminate -- and would hide a broken
-// package.json behind updates that quietly point at the wrong place. Callers
-// check for null and log; see configureAppUpdateBranch in main.js.
-const owner = publishConfig ? String(publishConfig.owner) : null;
-const repo = publishConfig ? String(publishConfig.repo) : null;
+// Deliberately null rather than a hardcoded fallback when neither source is
+// usable. A fallback would be another literal -- the thing this module exists
+// to eliminate -- and would hide a broken package.json behind updates that
+// quietly point somewhere else. Callers check for null and log; see
+// configureAppUpdateBranch in main.js.
+const owner = resolved ? String(resolved.owner) : null;
+const repo = resolved ? String(resolved.repo) : null;
 
 // True only when a feed can actually be built. main.js uses this to decide
 // whether to call setFeedURL at all, so a misconfigured package.json produces
@@ -76,6 +114,7 @@ function releaseTagUrl(version) {
 const userAgent = `Atlas/1.0 (+${repoUrl || "https://github.com"})`;
 
 module.exports = {
+  resolvePackagedRepo,
   resolveGithubPublishConfig,
   owner,
   repo,

@@ -41,6 +41,32 @@ describe('app update repository', () => {
     expect(pkg.build.publish.repo).toBe(APP_REPO_NAME)
   })
 
+  // The bug this pins, which `build.publish` alone could not catch:
+  // electron-builder DELETES the `build` field from the package.json it writes
+  // into app.asar (ignoredPackageMetadataProperties in
+  // app-builder-lib/out/fileTransformer.js lists "build"). So a module reading
+  // build.publish at runtime resolves to null in every packaged build while
+  // passing every test in dev, because dev reads the real file off disk.
+  //
+  // extraMetadata is deep-assigned into the packaged package.json before that
+  // cleanup pass and is not in the ignore set, so it survives. These two tests
+  // are the ones that would have failed on the broken version.
+  it('carries the runtime copy that survives packaging', () => {
+    expect(pkg.build.extraMetadata?.atlasRepo).toMatchObject({
+      owner: APP_REPO_OWNER,
+      repo: APP_REPO_NAME,
+    })
+  })
+
+  // Simulates the packaged package.json: `build` gone, `atlasRepo` present.
+  // resolvePackagedRepo is the branch that has to carry it on its own.
+  it('resolves from extraMetadata alone, as a packaged build must', () => {
+    expect(mainAppRepo.resolvePackagedRepo({ owner: 'someone', repo: 'Thing' }))
+      .toMatchObject({ owner: 'someone', repo: 'Thing' })
+    expect(mainAppRepo.resolvePackagedRepo(undefined)).toBeNull()
+    expect(mainAppRepo.resolvePackagedRepo({ owner: 'someone' })).toBeNull()
+  })
+
   // Guards against the whole tree being re-pinned to a previous owner by a
   // stray find/replace or a merge that resurrects an old literal.
   it('carries no owner/repo literal left over from a previous owner', () => {

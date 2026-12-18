@@ -278,6 +278,65 @@ structure exists to prevent: `setFeedURL` in `main.js` used to carry its own
 copy, and nothing kept the two in step. `tests/app-repo.test.js` asserts they
 agree.
 
+### Why there are two copies in package.json
+
+`build.extraMetadata.atlasRepo` duplicates `build.publish`, and it has to.
+electron-builder **deletes the entire `build` field** from the package.json it
+writes into `app.asar` — `ignoredPackageMetadataProperties` in
+`app-builder-lib/out/fileTransformer.js` is a hardcoded set that includes
+`"build"`, with no option to opt out. A module reading `build.publish` at
+runtime resolves to `undefined` in every packaged build while passing every test
+in dev, because dev reads the real file off disk.
+
+`extraMetadata` is deep-assigned into the packaged package.json *before* that
+cleanup pass, and a top-level key is not in the ignore set, so it survives.
+`build.publish` stays canonical for publishing; `extraMetadata.atlasRepo` is
+what the shipped app actually reads.
+
+`scripts/check-app-repo.js` fails `npm run check` if the two disagree. The
+duplication is tolerable; undetected drift is not — when they diverge, the app
+checks a repository nothing is published to and reports "up to date" forever.
+
+Worth knowing why that failure is quiet: when nothing resolves, `main.js` skips
+`setFeedURL` and electron-updater falls back to `resources/app-update.yml`,
+which electron-builder generates from the *publish target*. An ordinary release
+then still updates from the right place by accident, which is why this went
+unnoticed.
+
+---
+
+## Handover: moving users to a different repository
+
+Installed copies have their update repository compiled in. Nothing published to
+a new repository can reach them. The only route is one release in the repository
+they already check, containing a build that points at the new one.
+
+That is the one case where the publish target and the app's target differ, and
+it is done at the call site, never by editing package.json:
+
+```
+npx electron-builder --win --x64 -p always \
+  --config.publish.provider=github \
+  --config.publish.owner=<OLD-OWNER> \
+  --config.publish.repo=<OLD-REPO>
+```
+
+`--config.publish.*` overrides where the release is uploaded. It does **not**
+touch `build.extraMetadata.atlasRepo`, so the binary still points at the new
+repository. That asymmetry is the whole mechanism, and it is why
+`extraMetadata` must be the runtime source rather than `publish`.
+
+Two things to get right:
+
+- **Version must outrank what users have, on their own channel.** Stable and
+  nightly resolve separately (`latest` vs the `nightly` prerelease tag), so each
+  channel needs its own bridge release. Bumping the base version is the safe
+  way: `0.9.17-nightly.1` outranks `0.9.16-nightly.528`, because a prerelease
+  tag only breaks ties when the core version matches.
+- **Run `npm run check` first.** `check-app-repo.js` passes in this scenario by
+  design — package.json stays internally consistent, and only the command line
+  differs.
+
 Two identifiers deliberately do NOT follow a change of owner:
 
 - `build.appId` (`com.towerwatchman.atlas`) — NSIS keys the installed app off

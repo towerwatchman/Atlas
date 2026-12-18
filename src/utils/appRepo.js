@@ -12,6 +12,12 @@
 // emits named exports, so only the `build` field is pulled into the bundle
 // rather than all of package.json (dependency list, third-party notices, and
 // the rest).
+// Both halves of the pair the main-process copy documents: `build.publish` is
+// canonical, `build.extraMetadata.atlasRepo` is what survives into a packaged
+// build (electron-builder strips `build` from the asar's package.json). Vite
+// inlines these at bundle time, so the renderer would have been fine with
+// `publish` alone -- it reads the same pair anyway so that dev and packaged
+// builds, and the two processes, can never disagree about where they point.
 import { build } from '../../package.json'
 
 // Mirrors resolveGithubPublishConfig in the main-process copy: electron-builder
@@ -28,10 +34,13 @@ function resolveGithubPublishConfig(publish) {
   return null
 }
 
-const publishConfig = resolveGithubPublishConfig(build?.publish)
+const extra = build?.extraMetadata?.atlasRepo
+const resolved =
+  (extra?.owner && extra?.repo ? { owner: extra.owner, repo: extra.repo } : null) ||
+  resolveGithubPublishConfig(build?.publish)
 
-export const APP_REPO_OWNER = publishConfig ? String(publishConfig.owner) : null
-export const APP_REPO_NAME = publishConfig ? String(publishConfig.repo) : null
+export const APP_REPO_OWNER = resolved ? String(resolved.owner) : null
+export const APP_REPO_NAME = resolved ? String(resolved.repo) : null
 export const IS_APP_REPO_CONFIGURED = Boolean(APP_REPO_OWNER && APP_REPO_NAME)
 
 // Falls back to github.com rather than null so the About modal renders a dead

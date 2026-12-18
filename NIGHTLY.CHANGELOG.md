@@ -8,6 +8,8 @@ the release it heads to; earlier labels mix the cycle and the candidate, as
 
 ## Unreleased
 
+- **fix**: The packaged app could not read its own update repository. electron-builder strips the `build` field from the package.json inside `app.asar`, so the value was only ever present in dev; packaged builds silently fell back to `app-update.yml`. It now ships in `build.extraMetadata.atlasRepo`, which survives packaging, and `npm run check` fails if that drifts from `build.publish`.
+
 - **changed**: The update feed is now derived from `package.json`'s `build.publish` instead of a hardcoded owner/repo in `electron/main.js`. The two were independent copies, so they could disagree and leave the app checking a repository nothing was published to. Atlas now updates from `CuddleBear92/Atlas`.
 - **feat**: New "What's New" modal, shown once after Atlas updates to a version the developer wrote release notes for. Notes live in `release-notes.json`; a version with no entry shows nothing, which is the default. Settings > Interface has a "Show release notes after an update" toggle, and past notes stay reachable from About.
 
